@@ -58,7 +58,6 @@ export function Masthead({ me, inbox, shares }: { me: { name: string; username: 
         </nav>
         <div className="mast-end">
           {me.role === "cmd" && <span className="stamp ro">Read-only</span>}
-          <span className="stamp" title="Centres are real; sign-in accounts and checklist criteria are samples for evaluation">Evaluation</span>
           <div className={`user${open ? " open" : ""}`} ref={box}>
             <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
               <span className="avatar">{initials(me.name)}</span>

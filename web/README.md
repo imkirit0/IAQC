@@ -21,17 +21,10 @@ Internal Audit and Quality Control of Franchise Centres — demonstration applic
    ```
 4. **Run:** `npm run dev`, then open http://localhost:3000.
 
-## Demo accounts (DEMO DATA only)
+## Accounts
 
-| Role | Username | Password |
-|---|---|---|
-| IAQC Coordinator | `iaqc` | `Iaqc@Demo2026` |
-| CMD (read-only) | `cmd` | `Cmd@Demo2026` |
-| ASO Director, Malappuram (read-only, MLP centres only) | `aso` | `Aso@Demo2026` |
-| Area Coordinators | `arjun.ac` · `priya.ac` · `rahul.ac` | `Arjun@Demo2026` · `Priya@Demo2026` · `Rahul@Demo2026` |
-| Department In-Charges (Academics, Marketing) | `academics` · `marketing` | `Academics@Demo2026` · `Marketing@Demo2026` |
-
-Usernames map to Supabase Auth users `<username>@rds.local`.
+Usernames map to Supabase Auth users `<username>@rds.local`. The IAQA Coordinator creates every other account under **Users**; passwords are never kept in this repository.
+`npm run seed` loads demo data with sample passwords (`supabase/seed-data.json`): use it only on a test project, never on the live one.
 
 ## How it is built
 
