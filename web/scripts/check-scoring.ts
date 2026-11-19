@@ -1,5 +1,6 @@
 // Offline self-check of the scoring engine safeguards. Run: npm run check
 import assert from "node:assert/strict";
+import { attendanceRows, attRange, istDay, isJpeg } from "../src/lib/attendance";
 import { compute, standing, validateResponses, type Category, type Snapshot } from "../src/lib/scoring";
 
 const snap: Snapshot = {
@@ -157,3 +158,28 @@ assert.equal(safeCsvCell("=1+1"), "'=1+1", "a formula in an answer cannot run fr
 assert(gridFile(grid, "csv").toString("utf8").includes("'=1+1"));
 assert.equal(XLSX.read(gridFile(grid, "xlsx"), { type: "buffer" }).SheetNames[0], "Responses");
 console.log("Student feedback checks passed.");
+
+// ---------- attendance from verified visits ----------
+{
+  assert.equal(istDay("2026-11-18T19:00:00Z"), "2026-11-19", "the attendance day is the India date");
+  assert.deepEqual(attRange({}, "2026-11-19"), { from: "2026-11-19", to: "2026-11-19" });
+  assert.deepEqual(attRange({ month: "2026-02", date: "2026-01-01" }, "2026-11-19"), { from: "2026-02-01", to: "2026-02-28" });
+  assert.deepEqual(attRange({ month: "2026-11" }, "2026-11-19"), { from: "2026-11-01", to: "2026-11-19" }, "never past today");
+  assert.deepEqual(attRange({ from: "2026-01-01", to: "2026-11-10" }, "2026-11-19"), { from: "2026-08-11", to: "2026-11-10" }, "capped at 92 days");
+  assert.deepEqual(attRange({}, "2026-11-19", "month"), { from: "2026-11-01", to: "2026-11-19" });
+  const ac = (id: string, active = true, created_at = "2026-01-01T00:00:00Z") => ({ id, name: id, username: id, active, created_at, asos: ["Kochi"] });
+  const visit = (id: number, ac_id: string, started_at: string) => ({ id, ac_id, centre_id: id, aso: "Kochi", day: istDay(started_at), started_at, status: "Started" });
+  // Wed 18 Nov 2026: A visits three centres, B none. Today is Thu 19 Nov.
+  const vs = [visit(2, "A", "2026-11-18T06:00:00Z"), visit(1, "A", "2026-11-18T03:45:00Z"), visit(3, "A", "2026-11-18T09:30:00Z")];
+  const rows = attendanceRows([ac("A"), ac("B"), ac("Gone", false), ac("New", true, "2026-11-19T04:00:00Z")], vs, { from: "2026-11-15", to: "2026-11-19" }, "2026-11-19");
+  const of = (id: string, day: string) => rows.filter(r => r.ac_id === id && r.day === day);
+  assert.equal(of("A", "2026-11-18").length, 1, "three visits make one attendance row");
+  assert.deepEqual([of("A", "2026-11-18")[0].status, of("A", "2026-11-18")[0].visits, of("A", "2026-11-18")[0].first, of("A", "2026-11-18")[0].last], ["Present", 3, "2026-11-18T03:45:00Z", "2026-11-18T09:30:00Z"]);
+  assert.equal(of("B", "2026-11-18")[0].status, "Absent");
+  assert.equal(of("B", "2026-11-19")[0].status, "Pending", "nobody is absent before the day ends");
+  assert.equal(of("B", "2026-11-15").length, 0, "Sunday is not a working day");
+  assert.equal(rows.filter(r => r.ac_id === "Gone").length, 0, "deactivated accounts are not marked absent");
+  assert.deepEqual(rows.filter(r => r.ac_id === "New").map(r => r.day), ["2026-11-19"], "no absence before the account existed");
+  assert(isJpeg(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])) && !isJpeg(new TextEncoder().encode("<svg>")));
+  console.log("Attendance checks passed.");
+}

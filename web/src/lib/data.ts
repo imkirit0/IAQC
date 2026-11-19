@@ -5,6 +5,7 @@ import { db } from "./supabase";
 import { inScope, isPro, seesLocation, type Me } from "./auth";
 import { asoKey, DEFAULT_DEPARTMENTS, distanceM, lateness, type Actor, type DirKind, type Spec } from "./support";
 import { cleanForm, type FbForm, type FbRow } from "./feedback";
+import { attendanceRows, attRange, istDay, type AttAc, type AttFilter, type AttVisit } from "./attendance";
 import { compute, standing, type Category, type Factors, type Priority, type Responses, type Result, type Snapshot, type Thresholds, type Alert } from "./scoring";
 
 export type Settings = { thresholds: Thresholds; factors: Factors; priority_weights: Record<Priority, number>; visit_cycle_days: number; checklist_version: number;
@@ -524,4 +525,69 @@ export async function shareRecipients(me: Me) {
 export async function sharingInbox(me: Me) {
   const { count } = await db().from("info_shares").select("id", { count: "exact", head: true }).eq("recipient_id", me.id).is("accepted_at", null);
   return count ?? 0;
+}
+
+// ---------- verified visits and attendance ----------
+
+export type Visit = { id: number; attendance_id: number; ac_id: string; centre_id: number; aso: string; day: string; started_at: string; gps_lat: number; gps_lng: number; gps_accuracy: number;
+  selfie_path: string; status: "Started" | "Completed"; completed_at: string | null; assessment_id: number | null };
+export const VISITS_BUCKET = "visits";
+
+/** The visit this coordinator started at this centre today and has not yet reported on: what a report is submitted against. */
+export async function getActiveVisit(acId: string, centreId: number): Promise<Visit | null> {
+  await connection(); // "today" depends on the current time
+  return must(await db().from("visits").select("*").eq("ac_id", acId).eq("centre_id", centreId).eq("day", istDay()).eq("status", "Started").maybeSingle()) as Visit | null;
+}
+
+/** Today for this coordinator: centres with a visit in progress, and how many verified visits they have started. */
+export async function getVisitsToday(acId: string) {
+  await connection();
+  const vs = must(await db().from("visits").select("centre_id, status").eq("ac_id", acId).eq("day", istDay())) as Pick<Visit, "centre_id" | "status">[];
+  return { open: vs.filter(v => v.status === "Started").map(v => v.centre_id), count: vs.length };
+}
+
+/** Attendance for the filtered period. An Area Coordinator only ever gets their own; everything is worked out from visit records at read time. */
+// ponytail: loads the period's visits and builds the day rows in code; aggregate in SQL if a period ever holds tens of thousands of visits
+export async function getAttendance(me: Me, f: AttFilter) {
+  await connection();
+  const today = istDay(), range = attRange(f, today, me.role === "ac" ? "month" : "day");
+  const [ps, cs] = await Promise.all([db().from("profiles").select("id, name, username, active, created_at").eq("role", "ac").order("name"), db().from("centres").select("ac_id, district").eq("active", true)]);
+  const own = new Map<string, Set<string>>();
+  (must(cs) as { ac_id: string | null; district: string }[]).forEach(c => { if (c.ac_id) own.set(c.ac_id, (own.get(c.ac_id) ?? new Set()).add(c.district)); });
+  const all: AttAc[] = (must(ps) as Omit<AttAc, "asos">[]).map(p => ({ ...p, asos: [...(own.get(p.id) ?? [])].sort() }));
+  const visits: AttVisit[] = [];
+  for (let at = 0; ; at += 1000) {
+    let q = db().from("visits").select("id, ac_id, centre_id, aso, day, started_at, status").gte("day", range.from).lte("day", range.to);
+    if (me.role === "ac") q = q.eq("ac_id", me.id);
+    const page = must(await q.order("id").range(at, at + 999)) as AttVisit[];
+    visits.push(...page);
+    if (page.length < 1000) break;
+  }
+  const acId = me.role === "ac" ? me.id : f.ac, aso = me.role === "ac" ? "" : asoKey(f.aso ?? "");
+  const acs = all.filter(a => !acId || a.id === acId);
+  const rows = attendanceRows(acs, visits, range, today)
+    .filter(r => (!aso || r.asos.some(x => asoKey(x) === aso)) && (!f.status || r.status === f.status));
+  return { range, today, rows, coordinators: all.map(a => ({ id: a.id, name: a.name })), asos: await getAsos(),
+    total: acs.filter(a => a.active && (!aso || a.asos.some(x => asoKey(x) === aso))).length };
+}
+
+/** One coordinator's day: every verified visit with its location and a ten-minute link to its selfie. Null when the viewer may not see it. */
+export async function getAttendanceDay(me: Me, acId: string, day: string) {
+  if (me.role !== "iaqc" && me.id !== acId) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^[0-9a-f-]{36}$/i.test(acId)) return null;
+  await connection();
+  const ac = must(await db().from("profiles").select("id, name, username, active, created_at").eq("id", acId).eq("role", "ac").maybeSingle()) as Omit<AttAc, "asos"> | null;
+  if (!ac) return null;
+  const [vs, cs] = await Promise.all([db().from("visits").select("*").eq("ac_id", acId).eq("day", day).order("started_at"), db().from("centres").select("id, code, name, district, ac_id, active, lat, lng")]);
+  const centres = must(cs) as (Pick<Centre, "id" | "code" | "name" | "district" | "ac_id" | "active" | "lat" | "lng">)[], byId = new Map(centres.map(c => [c.id, c]));
+  const visits = must(vs) as Visit[];
+  const signed = visits.length ? (await db().storage.from(VISITS_BUCKET).createSignedUrls(visits.map(v => v.selfie_path), 600)).data ?? [] : [];
+  const today = istDay(), asos = [...new Set(centres.filter(c => c.ac_id === acId && c.active).map(c => c.district))].sort();
+  const [row] = attendanceRows([{ ...ac, asos }], visits, { from: day, to: day }, today);
+  return { ac, day, asos: row?.asos ?? asos, status: row?.status ?? null, attendance_id: visits[0]?.attendance_id ?? null,
+    visits: visits.map((v, i) => {
+      const c = byId.get(v.centre_id);
+      return { ...v, selfie_url: signed[i]?.signedUrl ?? null, centre_name: c?.name ?? "—", centre_code: c?.code ?? "",
+        dist: c?.lat != null && c.lng != null ? distanceM({ lat: v.gps_lat, lng: v.gps_lng }, { lat: c.lat, lng: c.lng }) : null };
+    }) };
 }

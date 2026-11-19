@@ -10,7 +10,8 @@ type C = { id: number; code: string; name: string; location: string; district: s
 /** Spoken names for the status colours. Anything else (no report yet, or an unscorable one) is the neutral indicator. */
 const STATUS: Record<string, string> = { Green: "Satisfactory", Yellow: "Needs improvement", Red: "Critical attention required" };
 
-export function CentreCards({ userId, centres }: { userId: string; centres: C[] }) {
+/** open = centres with a verified visit in progress today. */
+export function CentreCards({ userId, centres, open }: { userId: string; centres: C[]; open: number[] }) {
   const ids = useStorageValue(() => centres.filter(c => localStorage.getItem(draftKey(userId, c.id))).map(c => c.id).join(","));
   const drafts = new Set(ids.split(",").filter(Boolean).map(Number));
 
@@ -18,7 +19,7 @@ export function CentreCards({ userId, centres }: { userId: string; centres: C[] 
   return (
     <motion.div className="centre-cards" initial="h" animate="s" variants={{ s: { transition: { staggerChildren: 0.06 } } }}>
       {centres.map(c => {
-        const draft = drafts.has(c.id);
+        const draft = drafts.has(c.id), started = open.includes(c.id);
         return (
           <motion.div key={c.id} className="card" variants={{ h: { opacity: 0, y: 12 }, s: { opacity: 1, y: 0, transition: { duration: 0.5, ease: [0.16, 1, 0.3, 1] } } }}
             whileHover={{ y: -3, boxShadow: "var(--shadow-lg)" }} transition={{ type: "spring", stiffness: 400, damping: 30 }}>
@@ -29,9 +30,9 @@ export function CentreCards({ userId, centres }: { userId: string; centres: C[] 
               </div>
               <h2 style={{ margin: "4px 0 6px" }}>{c.name}</h2>
               <div className="small muted" style={{ marginBottom: 14 }}>{c.location}, {c.district}<br />Last visit {fmtDate(c.last_visit)}</div>
-              {draft && <span className="draft">Draft in progress</span>}
+              {started ? <span className="draft">Visit in progress</span> : draft && <span className="draft">Draft in progress</span>}
               <div className="row" style={{ gap: 8 }}>
-                <Link className={`btn ${draft ? "" : "primary"}`} href={`/visits/${c.id}`}>{draft ? "Continue report" : "Start visit report"}<Icon name="right" /></Link>
+                <Link className="btn primary" href={`/visits/${c.id}`}>{started ? "Continue report" : "Start visit"}<Icon name="right" /></Link>
                 <Link className="btn quiet" href={`/support/new?centre=${c.id}`}>Request support</Link>
               </div>
             </div>

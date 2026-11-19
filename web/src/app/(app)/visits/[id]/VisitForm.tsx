@@ -11,20 +11,21 @@ import type { CentreRecords as CentreRecordsData } from "@/lib/data";
 import { useToast } from "@/components/Providers";
 import { needsRemark, STATUS_LABEL, type SnapCriterion, type Snapshot, type Status } from "@/lib/scoring";
 import { today } from "@/lib/format";
+import { fmtTime } from "@/lib/attendance";
 import { draftKey, dropDraft, loadDraft, saveDraft, type Draft } from "../draft";
 
 type CentreInfo = { id: number; name: string; code: string; location: string; district: string };
 const OPTIONS: Status[] = ["C", "P", "N", "NA"];
 const EASE = [0.16, 1, 0.3, 1] as const;
 
-type Props = { userId: string; centre: CentreInfo; snap: Snapshot; gpsRequired: boolean; records: CentreRecordsData };
+type Props = { userId: string; centre: CentreInfo; snap: Snapshot; gpsRequired: boolean; records: CentreRecordsData; startedAt: string };
 
 // The draft lives in browser storage, so the form renders only after hydration.
 export function VisitForm(props: Props) {
   return useHydrated() ? <Form {...props} /> : <div className="ac-wrap"><div className="skel" style={{ height: 40, width: 320, marginBottom: 16 }} /><div className="skel" style={{ height: 420 }} /></div>;
 }
 
-function Form({ userId, centre, snap, gpsRequired, records }: Props) {
+function Form({ userId, centre, snap, gpsRequired, records, startedAt }: Props) {
   const router = useRouter(), toast = useToast();
   const key = draftKey(userId, centre.id);
   const secs = snap.sections, crits = useMemo(() => secs.flatMap(s => s.criteria), [secs]);
@@ -79,6 +80,7 @@ function Form({ userId, centre, snap, gpsRequired, records }: Props) {
           <input type="date" value={d.date} max={today()} onChange={e => setD({ ...d, date: e.target.value })} /></label>
       </div>
 
+      <p className="small muted row" style={{ gap: 6 }}><span className="chip ok">Visit started {fmtTime(startedAt)}</span>Location and live selfie verified. Submit this report today to complete the visit.</p>
       {d.changed && <div className="banner warn small"><Icon name="info" /><div>The checklist was updated since this draft was started. Your answers were kept. Please check every section before submitting.</div></div>}
 
       <details className="card" style={{ marginBottom: 16 }}>

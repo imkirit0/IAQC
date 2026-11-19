@@ -4,7 +4,8 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { audit, canRequest, Forbidden, guard, HOME, isPro, usernameToEmail, type Me } from "@/lib/auth";
 import { authClient, db } from "@/lib/supabase";
-import { acDistricts, actorsOn, getAsos, getFeedbackForm, getRefSheet, getSettings, hashIp, makeSnapshot, refScope, sameRegion, ticketAge, type DirChange, type SupportRow } from "@/lib/data";
+import { acDistricts, actorsOn, getActiveVisit, getAsos, getFeedbackForm, getRefSheet, getSettings, hashIp, makeSnapshot, refScope, sameRegion, ticketAge, VISITS_BUCKET, type DirChange, type SupportRow } from "@/lib/data";
+import { isJpeg, istDay, SELFIE_MAX_BYTES, VISIT_MAX_ACCURACY_M } from "@/lib/attendance";
 import { parseSheet, sheetFile } from "@/lib/sheet";
 import { cleanForm, FB_MAX_TOTAL_MB, fbContentType, fbExt, fbSearchText, fileContentMatches, formErrors, validateAnswers, type FbFile } from "@/lib/feedback";
 import { ACTIONS, CATEGORIES, can, CHECK_OUTCOMES, cleanSpecs, DIRECTORY, isRefSheet, nextStatus, refFileError, SR_PRIORITIES, srRef, type ActionName, type DirKind, type Spec } from "@/lib/support";
@@ -340,11 +341,54 @@ const device = async () => clean((await headers()).get("user-agent"), 200);
 export type Located = { gps?: GpsFix | null; gps_reason?: string };
 const located = (l: Located = {}) => (l.gps ? fixFields(l.gps) : { gps_reason: clean(l.gps_reason, 300) || "Location not provided" });
 
+/** Start Visit: the visit exists only once a fresh device location and a live selfie are both stored. The first one of the day is the coordinator's attendance.
+ *  Form fields: centre_id, lat, lng, accuracy, age (ms since the fix, device clock), selfie (JPEG taken by the page's camera view). */
+export async function startVisit(form: FormData) {
+  return run(async () => {
+    const me = await guard("ac");
+    const { data: c } = await db().from("centres").select("id, code, district, ac_id, active").eq("id", Number(form.get("centre_id"))).maybeSingle();
+    check(c && c.active && c.ac_id === me.id, "This centre is not assigned to you.");
+    // A repeated Start Visit returns the visit already in progress instead of adding one.
+    const open = await getActiveVisit(me.id, c.id);
+    if (open) return { ok: true as const, data: { id: open.id } };
+    try {
+      const num = (k: string) => (form.get(k) === null || form.get(k) === "" ? NaN : Number(form.get(k)));
+      const gps = fixFields({ lat: num("lat"), lng: num("lng"), accuracy: num("accuracy"), age: num("age") });
+      check(gps.gps_accuracy != null && Number.isFinite(gps.gps_accuracy), "The captured location is invalid. Capture it again.");
+      check(gps.gps_accuracy <= VISIT_MAX_ACCURACY_M, `Your location is only accurate to ${gps.gps_accuracy} m; ${VISIT_MAX_ACCURACY_M} m or better is needed. Move near a window or outdoors and capture it again.`);
+      const f = form.get("selfie");
+      check(f instanceof File && f.size > 0, "A live selfie is required to start the visit.");
+      check(f.size <= SELFIE_MAX_BYTES, "The selfie is too large. Take it again.");
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      check(isJpeg(bytes), "The selfie could not be read. Take it again.");
+      const path = `${istDay()}/${me.id}/${crypto.randomUUID()}.jpg`;
+      const up = await db().storage.from(VISITS_BUCKET).upload(path, bytes, { contentType: "image/jpeg" });
+      if (up.error) throw new Error(up.error.message);
+      const v = await db().rpc("start_visit", { p_ac: me.id, p_centre: c.id, p_aso: c.district, p_lat: gps.gps_lat, p_lng: gps.gps_lng, p_accuracy: gps.gps_accuracy, p_selfie: path });
+      if (v.error) {
+        await db().storage.from(VISITS_BUCKET).remove([path]);
+        const again = /duplicate key/i.test(v.error.message) ? await getActiveVisit(me.id, c.id) : null; // two Start Visit taps raced: the first one counted
+        if (again) return { ok: true as const, data: { id: again.id } };
+        throw new Error(v.error.message);
+      }
+      const { count } = await db().from("visits").select("id", { count: "exact", head: true }).eq("attendance_id", v.data.attendance_id);
+      if (count === 1) await audit(me, "ATTENDANCE_RECORDED", `attendance #${v.data.attendance_id} ${v.data.day} ${me.username}`);
+      await audit(me, "VISIT_STARTED", `visit #${v.data.id} ${c.code} attendance #${v.data.attendance_id} at ${gps.gps_lat},${gps.gps_lng} ±${gps.gps_accuracy} m | ${await device()}`);
+      return { ok: true as const, data: { id: v.data.id } };
+    } catch (e) {
+      if (e instanceof Invalid) await audit(me, "VISIT_VERIFICATION_FAILED", `${c.code} ${e.message} | ${await device()}`);
+      throw e;
+    }
+  });
+}
+
 export async function submitAssessment(input: { centre_id: number; visit_date: string; responses: Responses; general_remarks: string; checklist_version: number; gps: GpsFix | null; gps_reason?: string }) {
   return run(async () => {
     const me = await guard("ac");
     const { data: c } = await db().from("centres").select("id, code, ac_id, active").eq("id", input.centre_id).maybeSingle();
     check(c && c.active && c.ac_id === me.id, "This centre is not assigned to you.");
+    const visit = await getActiveVisit(me.id, c.id);
+    check(visit, "Start the visit first: your location and a live selfie are needed before a report can be submitted. Go back to My centres and choose Start visit.");
     const vd = new Date(input.visit_date + "T00:00:00"), today = new Date(new Date().toDateString());
     check(!isNaN(+vd) && vd <= today && (+today - +vd) / 864e5 <= 60, "Visit date must be within the last 60 days and not in the future.");
     // Location: verified only with a real, recent device fix; never substituted with the centre's registered point.
@@ -367,6 +411,9 @@ export async function submitAssessment(input: { centre_id: number; visit_date: s
     const row = await ok(db().from("assessments").insert({
       centre_id: c!.id, ac_id: me.id, visit_date: input.visit_date, checklist_version: snap.version, snapshot: snap, responses, general_remarks: clean(input.general_remarks, 3000), ...gps,
     }).select("id, submitted_at").single());
+    const done = await db().from("visits").update({ status: "Completed", completed_at: new Date().toISOString(), assessment_id: row.id }).eq("id", visit.id);
+    if (done.error) console.error(done.error); // the report is already final; the visit simply stays "Started"
+    else await audit(me, "VISIT_COMPLETED", `visit #${visit.id} ${c!.code} report #${row.id}`);
     await audit(me, "ASSESSMENT_SUBMITTED", `#${row.id} ${c!.code} visit=${input.visit_date} location=${gps.gps_status}${gps.gps_at ? ` captured=${gps.gps_at}` : ""} | ${await device()}`);
     return { ok: true, data: { id: row.id, submitted_at: row.submitted_at, reference: `IAQA-${String(row.id).padStart(5, "0")}` } };
   });

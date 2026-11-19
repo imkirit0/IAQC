@@ -88,6 +88,25 @@ through Wi-Fi). Rejected fixes are logged with the device and browser. If locati
 *unverified* with a reason. Coordinates are never filled in from the centre's own location. If a centre has registered coordinates (Centres → Edit),
 IAQA and CMD see the distance on the scorecard and a flag beyond the configured threshold. A flag means the visit needs review; it does not prove anything.
 
+## Visit verification and attendance
+
+**Start visit** (My centres) asks the device for its location, then opens the camera in the page for a live selfie. There is no file picker, so a saved
+photo cannot be used. The server records the visit only when both arrive: a fix under 10 minutes old and accurate to 200 m or better
+(`VISIT_MAX_ACCURACY_M` in `src/lib/attendance.ts`), and a JPEG stored in the private `visits` bucket. The date and time are the database's. The report form
+opens only for a visit started today (India time); submitting the report marks the visit *Completed*.
+
+Attendance is never entered by anyone. The first verified visit of a coordinator's day creates their `attendance` row for that day (one per coordinator
+per day, enforced by the database); later visits that day attach to it. A working day (Monday to Saturday) that has ended with no verified visit shows as
+*Absent*; today shows *No visit yet* until it ends. The IAQA Coordinator's **Attendance** tab has the daily cards, filters (date, range, month, coordinator,
+ASO, status), a per-coordinator summary for periods, and each day's visits with map link, accuracy, distance from the centre's registered point and selfie.
+Area Coordinators see only their own under **My attendance**. Visit and attendance rows cannot be edited or deleted (database triggers).
+
+## Starting afresh
+
+`npx tsx scripts/backup.ts` writes every table, account and stored file to `../backups/` (git-ignored; it holds personal data and password hashes).
+`npx tsx scripts/reset-operational.ts` then shows what a reset would clear and rolls back; add `--apply` to do it. It clears all operational data, centres,
+ASOs and Area Coordinator / Department In-Charge / ASO Director accounts, and refuses to commit if the Checklist, Settings or the IAQA and CMD accounts would change.
+
 ## Deploy
 
 Push to GitHub and import into Vercel (or any Node host), then set the same three environment variables. Every route is per-user, so no extra caching config is needed.
@@ -100,6 +119,9 @@ Push to GitHub and import into Vercel (or any Node host), then set the same thre
 - Notifications are in-app only (count on the Support tab and the request lists); there is no email or SMS.
 - Support requests have no file attachments, and a requester's original text cannot be corrected (only answered through clarification).
 - Times display in Asia/Kolkata.
+- A selfie proves a live camera capture in the page, not whose face it is: there is no face detection or matching. IAQA reviews the photo.
+- A visit started on one day cannot be reported on the next; the coordinator starts (and verifies) a new visit.
+- There is no holiday calendar: every Monday to Saturday counts as a working day for absences.
 
 ## Student feedback
 

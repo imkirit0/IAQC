@@ -12,3 +12,6 @@ __pycache__/
 
 # Vercel env import file (holds secrets)
 *.env
+
+# database backups: personal data and password hashes
+backups/
