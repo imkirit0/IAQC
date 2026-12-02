@@ -13,7 +13,7 @@ type User = { id: string; username: string; name: string; role: "ac" | "iaqc" | 
 type CentreLite = { id: number; code: string; name: string; district: string; ac_id: string | null; ac_name: string | null };
 const ROLE = { ac: "Area Coordinator", iaqc: "IAQA Coordinator", cmd: "CMD, Super Admin", dept: "Department In-Charge" };
 const districts = (f: HTMLFormElement) => new FormData(f).getAll("district").join(", ");
-const roleOf = (u: User) => (u.role === "dept" ? `In-Charge, ${u.department}` : u.district ? "ASO Director" : ROLE[u.role]);
+const roleOf = (u: User) => (u.role === "dept" ? `In-Charge, ${u.department}` : u.role === "cmd" && u.district ? "ASO Director" : ROLE[u.role]);
 const tempPassword = () => "Temp@" + Math.random().toString(36).slice(2, 8) + Math.floor(Math.random() * 90 + 10);
 
 /** ASO chips select whole areas; the grouped list fine-tunes single centres. The area text is derived from the selection. */
@@ -80,10 +80,10 @@ function AsoSelect({ asos, value }: { asos: string[]; value?: string }) {
       <select name="district" required defaultValue={value ?? ""}><option value="" disabled>Choose an ASO</option>{asos.map(a => <option key={a}>{a}</option>)}</select></label>
   );
 }
-function DeptDistrict({ asos, value }: { asos: string[]; value?: string }) {
+function DeptDistrict({ asos, value, legend = "Districts (sees only requests from centres in them; tick none for all districts, head office)" }: { asos: string[]; value?: string; legend?: string }) {
   const mine = (value ?? "").split(",").map(s => s.trim());
   return (
-    <fieldset className="f pick"><legend>Districts (sees only requests from centres in them; tick none for all districts, head office)</legend>
+    <fieldset className="f pick"><legend>{legend}</legend>
       {asos.map(a => <label key={a} className="check"><input type="checkbox" name="district" value={a} defaultChecked={mine.includes(a)} /> {a}</label>)}</fieldset>
   );
 }
@@ -96,7 +96,10 @@ function DeptSelect({ departments, value }: { departments: string[]; value?: str
 }
 const pickedIds = (f: HTMLFormElement) => [...f.querySelectorAll<HTMLInputElement>("input[type=hidden][name=centre]")].map(i => Number(i.value));
 
-export function UsersManager({ users, centres, departments, asos }: { users: User[]; centres: CentreLite[]; departments: string[]; asos: string[] }) {
+const IAQA_LEGEND = "Districts (works only within them; tick none for head office: all districts, plus settings and accounts)";
+
+export function UsersManager({ users, centres, departments, asos, meId }: { users: User[]; centres: CentreLite[]; departments: string[]; asos: string[]; meId: string }) {
+  const [creatingIaqc, setCreatingIaqc] = useState(false), [editingIaqc, setEditingIaqc] = useState<User | null>(null);
   const router = useRouter(), toast = useToast();
   const [editingAso, setEditingAso] = useState<User | null>(null);
   const [creatingAso, setCreatingAso] = useState(false), [creatingDept, setCreatingDept] = useState(false), [editingDept, setEditingDept] = useState<User | null>(null);
@@ -112,7 +115,8 @@ export function UsersManager({ users, centres, departments, asos }: { users: Use
 
   return (
     <>
-      <PageHead title="Users" sub="Area Coordinators see only the centres assigned to them. ASO Directors see only the centres of the ASO they manage. Department in-charges (e.g. a district's PRO) see only support requests assigned to their department from centres in their district. IAQA and CMD are fixed system accounts.">
+      <PageHead title="Users" sub="Area Coordinators see only the centres assigned to them. ASO Directors see only the centres of the ASO they manage. Department in-charges (e.g. a district's PRO) see only support requests assigned to their department from centres in their district. An IAQA Coordinator limited to districts works only within them and cannot change settings or accounts. CMD is a fixed system account.">
+        <button className="btn" onClick={() => setCreatingIaqc(true)}><Icon name="plus" />New IAQA Coordinator</button>
         <button className="btn" onClick={() => setCreatingAso(true)}><Icon name="plus" />New ASO Director</button>
         <button className="btn" onClick={() => setCreatingDept(true)}><Icon name="plus" />New Department In-Charge</button>
         <button className="btn primary" onClick={() => setCreating(true)}><Icon name="plus" />New Area Coordinator</button>
@@ -125,10 +129,10 @@ export function UsersManager({ users, centres, departments, asos }: { users: Use
             <td data-l="Username" className="muted">{u.username}</td><td data-l="Role">{roleOf(u)}</td><td data-l="Area" className="small">{u.area}</td>
             <td data-l="Assigned centres" className="small">{u.role === "ac" ? (u.centres.map(c => c.code).join(", ") || <span className="faint">None</span>) : <span className="faint">{u.role === "dept" ? `Support requests, ${u.district ?? "all districts"}` : u.district ? `All in ${u.district}` : "All (role-based)"}</span>}</td>
             <td data-l="Status">{u.active ? <span className="badge b-green">Active</span> : <span className="badge b-grey">Inactive</span>}</td>
-            <td data-l="" className="nowrap right">{u.role === "ac" || u.role === "dept" || u.district ? <>
-              {u.active ? <button className="btn sm quiet" onClick={() => setDeleting(u)}>Delete</button> : <button className="btn sm quiet" onClick={() => toggle(u)}>Restore</button>}{" "}
+            <td data-l="" className="nowrap right">{u.role === "ac" || u.role === "dept" || u.role === "iaqc" || u.district ? <>
+              {u.id === meId ? null : u.active ? <button className="btn sm quiet" onClick={() => setDeleting(u)}>Delete</button> : <button className="btn sm quiet" onClick={() => toggle(u)}>Restore</button>}{" "}
               <button className="btn sm" onClick={() => setResetting(u)}>Reset password</button>{" "}
-              <button className="btn sm" onClick={() => u.role === "dept" ? setEditingDept(u) : u.district ? setEditingAso(u) : setEditing(u)}>Edit</button>
+              <button className="btn sm" onClick={() => u.role === "dept" ? setEditingDept(u) : u.role === "iaqc" ? setEditingIaqc(u) : u.district ? setEditingAso(u) : setEditing(u)}>Edit</button>
             </> : <span className="small faint">System account</span>}</td>
           </motion.tr>
         ))}</tbody>
@@ -236,6 +240,35 @@ export function UsersManager({ users, centres, departments, asos }: { users: Use
             if (r.error) return toast(r.error, true);
             setDeleting(null); done(`${deleting.name} permanently deleted`);
           }}>Delete permanently instead</button>
+        </>}
+      </Modal>
+
+      <Modal open={creatingIaqc} onClose={() => setCreatingIaqc(false)} title="New IAQA Coordinator" submitLabel="Create account" onSubmit={async f => {
+        const v = formData(f);
+        const r = await createUser({ username: v.username, name: v.name, area: "", password: v.password, centre_ids: [], role: "iaqc", district: districts(f) });
+        if (r.error) return r.error;
+        done("IAQA Coordinator created");
+      }}>
+        <div className="grid2">
+          <label className="f"><span>Full name</span><input name="name" required /></label>
+          <label className="f"><span>Username</span><input name="username" required pattern="[A-Za-z0-9._]+" placeholder="e.g. iaqa.south" autoCapitalize="none" /></label>
+        </div>
+        <DeptDistrict asos={asos} legend={IAQA_LEGEND} />
+        <label className="f"><span>Temporary password (share it securely)</span><input name="password" required minLength={8} defaultValue={creatingIaqc ? tempPassword() : ""} /></label>
+      </Modal>
+
+      <Modal open={!!editingIaqc} onClose={() => setEditingIaqc(null)} title="Edit IAQA Coordinator" onSubmit={async f => {
+        const v = formData(f), self = editingIaqc!.id === meId;
+        const r = await updateUser(editingIaqc!.id, { name: v.name, area: "", active: self || v.active === "on", district: self ? "" : districts(f) });
+        if (r.error) return r.error;
+        done("User updated");
+      }}>
+        {editingIaqc && <>
+          <label className="f"><span>Full name</span><input name="name" required defaultValue={editingIaqc.name} /></label>
+          {editingIaqc.id === meId ? <p className="small muted">This is your own account: you cannot limit it to districts or deactivate it.</p> : <>
+            <DeptDistrict asos={asos} value={editingIaqc.district ?? undefined} legend={IAQA_LEGEND} />
+            <label className="check"><input type="checkbox" name="active" defaultChecked={editingIaqc.active} /> Active account</label>
+          </>}
         </>}
       </Modal>
 

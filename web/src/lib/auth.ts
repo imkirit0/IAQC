@@ -27,6 +27,14 @@ export async function requireRole(...roles: Role[]): Promise<Me> {
   return me;
 }
 
+/** An IAQA Coordinator limited to some districts works only within them; one with no limit (head office) also manages settings and accounts. */
+export const isHead = (me: Me) => me.role === "iaqc" && !me.district;
+/** Pages only a head-office IAQA Coordinator may open. */
+export async function requireHead(): Promise<Me> {
+  const me = await requireRole("iaqc");
+  if (me.district) redirect(HOME.iaqc);
+  return me;
+}
 /** District-scoped accounts may only see centres in their district. */
 export const inScope = (me: Me, district: string) => hasDistrict(me.district, district);
 /** A Department In-Charge may cover several districts, stored as "A, B" (ASO names cannot contain a comma: addAso refuses it). */

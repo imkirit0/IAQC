@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import Loading from "../../loading";
-import { requireRole } from "@/lib/auth";
+import { requireHead } from "@/lib/auth";
 import { AUDIT_PAGE_SIZE, getAudit } from "@/lib/data";
 import { fmtDT } from "@/lib/format";
 import { PageHead, Reveal } from "@/components/ui";
@@ -11,7 +11,7 @@ export const metadata = { title: "Audit log" };
 type Props = { searchParams: Promise<{ page?: string }> };
 
 async function AuditPage({ searchParams }: Props) {
-  await requireRole("iaqc");
+  await requireHead();
   const page = Math.max(1, Math.floor(Number((await searchParams).page)) || 1);
   const { log, total } = await getAudit(page);
   const pages = Math.max(1, Math.ceil(total / AUDIT_PAGE_SIZE));

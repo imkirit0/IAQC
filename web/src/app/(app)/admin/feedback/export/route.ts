@@ -8,7 +8,7 @@ import { gridFile } from "@/lib/sheet";
 // ponytail: the file is built whole, so very large exports can pass the 4.5 MB hosting response limit; stream the CSV if that happens.
 export async function GET(req: NextRequest) {
   const me = await getMe();
-  if (me?.role !== "iaqc") {
+  if (me?.role !== "iaqc" || me.district) { // head-office IAQA Coordinator only
     if (me) await audit(me, "ACCESS_DENIED", "feedback export");
     return new Response("Forbidden", { status: 403 });
   }

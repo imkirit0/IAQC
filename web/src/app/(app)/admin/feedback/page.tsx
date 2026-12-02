@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { headers } from "next/headers";
 import QRCode from "qrcode";
 import Loading from "../../loading";
-import { requireRole } from "@/lib/auth";
+import { requireHead } from "@/lib/auth";
 import { getFeedbackForm } from "@/lib/data";
 import { PageHead } from "@/components/ui";
 import { FormBuilder } from "./FormBuilder";
@@ -11,7 +11,7 @@ import { FeedbackTabs } from "./Tabs";
 export const metadata = { title: "Student feedback" };
 
 async function FeedbackAdmin() {
-  await requireRole("iaqc");
+  await requireHead();
   const [f, h] = await Promise.all([getFeedbackForm(), headers()]);
   const link = `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}/feedback`;
   return (

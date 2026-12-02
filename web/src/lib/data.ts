@@ -240,12 +240,12 @@ export type SupportItem = SupportRow & ReturnType<typeof lateness> & { requester
 export function actorsOn(me: Me, r: Pick<SupportRow, "requester_id" | "assigned_department" | "assignee_id">, district: string): Actor[] {
   const a: Actor[] = [];
   if (r.requester_id === me.id) a.push("requester");
-  if (me.role === "iaqc") a.push("iaqc");
+  if (me.role === "iaqc" && inScope(me, district)) a.push("iaqc");
   if (me.role === "dept" && inScope(me, district) && (r.assignee_id === me.id || (!!me.department && r.assigned_department === me.department))) a.push("dept");
   return a;
 }
 /** IAQA and CMD monitor every request, ASO Directors those for their district's centres; everyone else only those they act on. */
-export const canSeeRequest = (me: Me, r: SupportItem) => me.role === "iaqc" || (me.role === "cmd" && inScope(me, r.district)) || actorsOn(me, r, r.district).length > 0;
+export const canSeeRequest = (me: Me, r: SupportItem) => ((me.role === "iaqc" || me.role === "cmd") && inScope(me, r.district)) || actorsOn(me, r, r.district).length > 0;
 
 async function enrich(rows: SupportRow[], reassigns: Map<number, number> = new Map()): Promise<SupportItem[]> {
   const [ps, cs] = await Promise.all([db().from("profiles").select("id, name, role"), db().from("centres").select("id, name, code, district")]);
@@ -329,11 +329,11 @@ export async function getDirectory(me: Me) {
   const own = me.role === "ac" ? [...new Set(centres.filter(c => c.ac_id === me.id).map(c => c.district))].sort() : null;
   const mine = own ? new Set(own.map(d => d.toLowerCase())) : me.district ? new Set(districtList(me.district).map(d => d.toLowerCase())) : null;
   const entries = (must(rs) as DirEntry[]).filter(e => !mine || !e.district || mine.has(e.district.toLowerCase()));
-  const submissions = ch ? (must(ch) as DirChange[]).map(c => ({ ...c, by: names.get(c.submitted_by) ?? "—", reviewer: c.reviewed_by ? names.get(c.reviewed_by) ?? "—" : undefined })) : [];
+  const submissions = ch ? (must(ch) as DirChange[]).filter(c => me.role !== "iaqc" || !me.district || (!!c.district && inScope(me, c.district))).map(c => ({ ...c, by: names.get(c.submitted_by) ?? "—", reviewer: c.reviewed_by ? names.get(c.reviewed_by) ?? "—" : undefined })) : [];
   // Centres whose infrastructure this user sees: an AC's own, a district account's district, everything for IAQA and head office.
   const vis = new Set(centres.filter(c => (me.role === "ac" ? c.ac_id === me.id : inScope(me, c.district))).map(c => c.id));
   const named = new Set([...entries, ...submissions].flatMap(e => e.centre_ids)); // other centres are sent only to name a listed trainer's centres
-  return { entries, submissions, districts: own ?? [...new Set(centres.map(c => c.district))].sort(),
+  return { entries, submissions, districts: own ?? (me.role === "iaqc" && me.district ? districtList(me.district) : [...new Set(centres.map(c => c.district))].sort()),
     centres: centres.filter(c => vis.has(c.id) || named.has(c.id)).map((c): CentreLite => ({ id: c.id, code: c.code, name: c.name, district: c.district, mine: vis.has(c.id) })),
     infra: (must(inf) as Infra[]).filter(i => vis.has(i.centre_id)) };
 }
@@ -555,7 +555,8 @@ export async function getAttendance(me: Me, f: AttFilter) {
   const [ps, cs] = await Promise.all([db().from("profiles").select("id, name, username, active, created_at").eq("role", "ac").order("name"), db().from("centres").select("ac_id, district").eq("active", true)]);
   const own = new Map<string, Set<string>>();
   (must(cs) as { ac_id: string | null; district: string }[]).forEach(c => { if (c.ac_id) own.set(c.ac_id, (own.get(c.ac_id) ?? new Set()).add(c.district)); });
-  const all: AttAc[] = (must(ps) as Omit<AttAc, "asos">[]).map(p => ({ ...p, asos: [...(own.get(p.id) ?? [])].sort() }));
+  const all: AttAc[] = (must(ps) as Omit<AttAc, "asos">[]).map(p => ({ ...p, asos: [...(own.get(p.id) ?? [])].sort() }))
+    .filter(a => me.role !== "iaqc" || !me.district || a.asos.some(x => inScope(me, x))); // a district-limited IAQA Coordinator: coordinators with a centre in their districts
   const visits: AttVisit[] = [];
   for (let at = 0; ; at += 1000) {
     let q = db().from("visits").select("id, ac_id, centre_id, aso, day, started_at, status").gte("day", range.from).lte("day", range.to);
@@ -568,7 +569,7 @@ export async function getAttendance(me: Me, f: AttFilter) {
   const acs = all.filter(a => !acId || a.id === acId);
   const rows = attendanceRows(acs, visits, range, today)
     .filter(r => (!aso || r.asos.some(x => asoKey(x) === aso)) && (!f.status || r.status === f.status));
-  return { range, today, rows, coordinators: all.map(a => ({ id: a.id, name: a.name })), asos: await getAsos(),
+  return { range, today, rows, coordinators: all.map(a => ({ id: a.id, name: a.name })), asos: me.role === "iaqc" && me.district ? districtList(me.district) : await getAsos(),
     total: acs.filter(a => a.active && (!aso || a.asos.some(x => asoKey(x) === aso))).length };
 }
 
@@ -584,6 +585,7 @@ export async function getAttendanceDay(me: Me, acId: string, day: string) {
   const visits = must(vs) as Visit[];
   const signed = visits.length ? (await db().storage.from(VISITS_BUCKET).createSignedUrls(visits.map(v => v.selfie_path), 600)).data ?? [] : [];
   const today = istDay(), asos = [...new Set(centres.filter(c => c.ac_id === acId && c.active).map(c => c.district))].sort();
+  if (me.role === "iaqc" && me.district && !asos.some(x => inScope(me, x))) return null;
   const [row] = attendanceRows([{ ...ac, asos }], visits, { from: day, to: day }, today);
   return { ac, day, asos: row?.asos ?? asos, status: row?.status ?? null, attendance_id: visits[0]?.attendance_id ?? null,
     visits: visits.map((v, i) => {

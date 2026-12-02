@@ -2,7 +2,7 @@
 import { refresh } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { audit, canRequest, districtList, Forbidden, guard, hasDistrict, HOME, isPro, usernameToEmail, type Me } from "@/lib/auth";
+import { audit, canRequest, districtList, Forbidden, guard, hasDistrict, HOME, inScope, isPro, usernameToEmail, type Me } from "@/lib/auth";
 import { authClient, db } from "@/lib/supabase";
 import { acDistricts, actorsOn, getActiveVisit, getAsos, getFeedbackForm, getRefSheet, getSettings, hashIp, makeSnapshot, refScope, sameRegion, ticketAge, VISITS_BUCKET, type DirChange, type SupportRow } from "@/lib/data";
 import { isJpeg, istDay, SELFIE_MAX_BYTES, VISIT_MAX_ACCURACY_M } from "@/lib/attendance";
@@ -36,6 +36,25 @@ async function ok(p: PromiseLike<{ data: any; error: { message: string } | null 
   const { data, error } = await p;
   if (error) throw new Error(error.message);
   return data;
+}
+
+/** Settings, the checklist, accounts and other system-wide records: only an IAQA Coordinator with no district limit. */
+async function guardHead() {
+  const me = await guard("iaqc");
+  if (me.district) throw new Forbidden("Only a head-office IAQA Coordinator can do this.");
+  return me;
+}
+/** A district-limited IAQA Coordinator acts only on centres in their districts. */
+async function centreScope(me: Me, centreId: number) {
+  if (!me.district) return;
+  const { data: c } = await db().from("centres").select("district").eq("id", centreId).maybeSingle();
+  check(c && inScope(me, c.district), "That centre is outside your districts.");
+}
+async function reportScope(me: Me, assessmentId: number) {
+  if (!me.district) return;
+  const { data: a } = await db().from("assessments").select("centre_id").eq("id", assessmentId).maybeSingle();
+  check(a, "Report not found.");
+  await centreScope(me, a.centre_id);
 }
 
 async function bumpVersion() {
@@ -82,7 +101,7 @@ export async function changePassword(current: string, next: string) {
 
 export async function saveSettings(input: { cuts: number[]; P: number; N: number; weights: Record<Priority, number>; cycle: number }) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const { P, N, weights, cycle } = input, thresholds = Array.isArray(input.cuts) ? input.cuts.map(Number) : [];
     check([...thresholds, P, N, cycle, ...PRIORITIES.map(p => weights[p])].every(Number.isFinite), "All values must be numbers.");
     check(thresholds.length === LEVELS.length - 1 && thresholds.every((c, i) => c > (thresholds[i - 1] ?? 0) && c <= 100), "Cut-offs must rise from one level to the next, above 0 and at most 100.");
@@ -101,7 +120,7 @@ export async function saveSettings(input: { cuts: number[]; P: number; N: number
 
 export async function saveSection(id: number | null, input: { name: string; sort: number; active: boolean }) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const row = { name: clean(input.name, 120), sort: Math.round(input.sort || 0), active: input.active };
     check(row.name, "Section name is required.");
     if (id) await ok(db().from("sections").update(row).eq("id", id));
@@ -113,7 +132,7 @@ export async function saveSection(id: number | null, input: { name: string; sort
 
 export async function saveCriterion(id: number | null, input: { section_id: number; text: string; description: string; priority: Priority; weight: number; critical: boolean; mandatory: boolean; active: boolean; sort: number }) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     check(clean(input.text), "Criterion text is required.");
     check(PRIORITIES.includes(input.priority), "Choose a priority.");
     check(input.weight > 0 && input.weight <= 100, "Weight must be between 0 and 100.");
@@ -130,7 +149,7 @@ export async function saveCriterion(id: number | null, input: { section_id: numb
  *  Migration 0004 reads the audit detail, which must start with the section name, so it does not restore a deleted section. */
 export async function deleteSection(id: number) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const { data: s } = await db().from("sections").select("name").eq("id", id).maybeSingle();
     check(s, "Section not found.");
     // ponytail: two statements, not atomic; on delete cascade on criteria.section_id if a partial delete ever matters
@@ -144,7 +163,7 @@ export async function deleteSection(id: number) {
 /** Permanent deletion of a criterion. Submitted reports keep their own snapshot, so they are unaffected. */
 export async function deleteCriterion(id: number) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const { data: c } = await db().from("criteria").select("text").eq("id", id).maybeSingle();
     check(c, "Criterion not found.");
     await ok(db().from("criteria").delete().eq("id", id));
@@ -162,6 +181,8 @@ export async function saveCentre(id: number | null, input: { code: string; name:
       lat: input.lat ?? null, lng: input.lng ?? null };
     check(row.code && row.name && row.location && row.district, "Code, name, location and ASO are required.");
     row.district = await validDistrict(row.district);
+    check(inScope(me, row.district), "Choose one of your ASOs.");
+    if (id) await centreScope(me, id);
     check((row.lat == null) === (row.lng == null), "Enter both latitude and longitude, or neither.");
     check(row.lat == null || (Math.abs(row.lat) <= 90 && Math.abs(row.lng!) <= 180), "Latitude must be within ±90 and longitude within ±180.");
     if (row.ac_id) {
@@ -197,7 +218,7 @@ async function validDistricts(list: string) {
 
 export async function addAso(name: string) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const aso = clean(name, 80);
     check(aso, "Enter the ASO name.");
     check(!aso.includes(","), "An ASO name cannot contain a comma.");
@@ -226,23 +247,25 @@ async function contact(input: { phone?: string; email?: string }, self?: string)
   return { phone, email };
 }
 
-export async function createUser(input: { username: string; name: string; area: string; password: string; centre_ids: number[]; district?: string; department?: string; phone?: string; email?: string }) {
+export async function createUser(input: { username: string; name: string; area: string; password: string; centre_ids: number[]; district?: string; department?: string; phone?: string; email?: string; role?: "iaqc" }) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const username = clean(input.username, 60).toLowerCase();
     check(/^[a-z0-9._]+$/.test(username), "Username may contain letters, digits, '.' and '_' only.");
     check(clean(input.name), "Full name is required.");
     check(input.password.length >= 8, "Temporary password must be at least 8 characters.");
     const { data: dup } = await db().from("profiles").select("id").eq("username", username).maybeSingle();
     check(!dup, "That username is already taken.");
-    const department = input.department ? await validDepartment(input.department) : null;
-    const district = input.district ? (department ? await validDistricts(input.district) : await validDistrict(clean(input.district, 80))) : null;
-    const reach = district && !department ? await contact(input) : null;
+    const iaqc = input.role === "iaqc"; // a further IAQA Coordinator: head office, or limited to the districts given
+    const department = !iaqc && input.department ? await validDepartment(input.department) : null;
+    const district = input.district ? (department || iaqc ? await validDistricts(input.district) : await validDistrict(clean(input.district, 80))) : null;
+    const reach = district && !department && !iaqc ? await contact(input) : null;
     check(!reach || (reach.phone && reach.email), "Enter the ASO's mobile number and email.");
     const created = await ok(db().auth.admin.createUser({ email: usernameToEmail(username), password: input.password, email_confirm: true, ...(district && { app_metadata: { district } }) }));
-    const p = await db().from("profiles").insert({ id: created.user!.id, username, name: clean(input.name, 100), role: department ? "dept" : district ? "cmd" : "ac",
-      area: department ? (district ? `${department}, ${district}` : department) : district ?? clean(input.area, 100), department, ...reach });
+    const p = await db().from("profiles").insert({ id: created.user!.id, username, name: clean(input.name, 100), role: iaqc ? "iaqc" : department ? "dept" : district ? "cmd" : "ac",
+      area: iaqc ? district ?? "Head Office" : department ? (district ? `${department}, ${district}` : department) : district ?? clean(input.area, 100), department, ...reach });
     if (p.error) { await db().auth.admin.deleteUser(created.user!.id); throw new Error(p.error.message); }
+    if (iaqc) return void await audit(me, "USER_CREATED", `${username} (IAQA Coordinator, ${district ?? "all districts"})`);
     if (department) return void await audit(me, "USER_CREATED", `${username} (Department In-Charge, ${department}, ${district ?? "all districts"})`);
     if (district) return void await audit(me, "USER_CREATED", `${username} (ASO Director, ${district})`);
     await assignCentres(created.user!.id, input.centre_ids);
@@ -252,12 +275,21 @@ export async function createUser(input: { username: string; name: string; area: 
 
 export async function updateUser(id: string, input: { name: string; area: string; active: boolean; centre_ids?: number[]; district?: string; department?: string; phone?: string; email?: string }) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const { data: u } = await db().from("profiles").select("username, role, department").eq("id", id).maybeSingle();
     check(clean(input.name), "Full name is required.");
+    // district: a list sets it, "" clears it (all districts), left out keeps it (deactivate / restore must not widen anyone's reach).
+    const districts = async () => (input.district === undefined ? await asoDistrict(id) : input.district ? await validDistricts(input.district) : null);
+    if (u?.role === "iaqc") {
+      const district = await districts();
+      check(id !== me.id || (input.active && !district), "You cannot deactivate or limit your own account.");
+      await ok(db().auth.admin.updateUserById(id, { app_metadata: { district } }));
+      await ok(db().from("profiles").update({ name: clean(input.name, 100), area: district ?? "Head Office", active: input.active }).eq("id", id));
+      return void await audit(me, input.active ? "USER_UPDATED" : "USER_DEACTIVATED", `${u.username} (IAQA Coordinator) district=${district ?? "all"} active=${input.active}`);
+    }
     if (u?.role === "dept") {
       const department = input.department ? await validDepartment(input.department) : u.department;
-      const district = input.district ? await validDistricts(input.district) : null; // blank = all districts
+      const district = await districts();
       await ok(db().auth.admin.updateUserById(id, { app_metadata: { district } }));
       await ok(db().from("profiles").update({ name: clean(input.name, 100), area: district ? `${department}, ${district}` : department, department, active: input.active }).eq("id", id));
       return void await audit(me, "USER_UPDATED", `${u.username} department=${department} district=${district ?? "all"} active=${input.active}`);
@@ -278,10 +310,10 @@ export async function updateUser(id: string, input: { name: string; area: string
 
 export async function resetPassword(id: string, password: string) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     check(password.length >= 8, "Temporary password must be at least 8 characters.");
     const { data: u } = await db().from("profiles").select("username, role").eq("id", id).maybeSingle();
-    check(u?.role === "ac" || u?.role === "dept" || (u?.role === "cmd" && await asoDistrict(id)), "Account not found.");
+    check(u?.role === "ac" || u?.role === "dept" || u?.role === "iaqc" || (u?.role === "cmd" && await asoDistrict(id)), "Account not found.");
     await ok(db().auth.admin.updateUserById(id, { password }));
     await audit(me, "PASSWORD_RESET", u!.username);
   });
@@ -291,7 +323,7 @@ export async function resetPassword(id: string, password: string) {
  *  IAQA and CMD system accounts are never deletable, so IAQA can neither delete itself nor the last IAQA account. */
 export async function deleteUser(id: string) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const { data: u } = await db().from("profiles").select("username, name, role").eq("id", id).maybeSingle();
     check(u && (u.role === "ac" || u.role === "dept" || (u.role === "cmd" && await asoDistrict(id))), "Only Area Coordinator, ASO Director and Department In-Charge accounts can be deleted.");
     const { error } = await db().from("profiles").delete().eq("id", id); // assigned centres become unassigned (on delete set null)
@@ -308,6 +340,7 @@ export async function deleteCentre(id: number) {
     const me = await guard("iaqc");
     const { data: c } = await db().from("centres").select("code, name").eq("id", id).maybeSingle();
     check(c, "Centre not found.");
+    await centreScope(me, id);
     const { error } = await db().from("centres").delete().eq("id", id);
     if (error?.code === "23503") throw new Invalid("This centre has linked records (visit reports or support requests). Archive it instead.");
     if (error) throw new Error(error.message);
@@ -323,6 +356,7 @@ export async function setRiskLevel(assessmentId: number, input: { category: stri
     check(clean(input.note), "Give the reason for this decision.");
     const { data: a } = await db().from("assessments").select("id").eq("id", assessmentId).maybeSingle();
     check(a, "Report not found.");
+    await reportScope(me, assessmentId);
     await ok(db().from("reviews").insert({ assessment_id: assessmentId, criterion_id: null, user_id: me.id, outcome: "Risk Level Set", set_category: input.category, note: clean(input.note, 2000) }));
     await audit(me, "RISK_LEVEL_SET", `assessment #${assessmentId} → ${input.category ?? "computed"}`);
   });
@@ -430,6 +464,7 @@ export async function addReview(assessmentId: number, input: { criterion_id: num
     check(["Note", "Verified - Confirmed", "Verified - Not Substantiated", "Correction Recorded", "Resolved"].includes(input.outcome), "Choose an outcome.");
     check(clean(input.note), "A note is required.");
     check(!input.corrected_status || (STATUSES as string[]).includes(input.corrected_status), "Invalid corrected status.");
+    await reportScope(me, assessmentId);
     await ok(db().from("reviews").insert({ assessment_id: assessmentId, criterion_id: input.criterion_id, user_id: me.id, outcome: input.outcome, note: clean(input.note, 2000), corrected_status: input.corrected_status || null }));
     await audit(me, "REVIEW_ADDED", `assessment #${assessmentId} criterion=${input.criterion_id ?? "-"} ${input.outcome}`);
   });
@@ -439,7 +474,7 @@ export async function addReview(assessmentId: number, input: { criterion_id: num
 
 export async function saveSupportSettings(input: { departments: string[]; verification: boolean; gps_required: boolean; gps_flag_m: number }) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const departments = [...new Set(input.departments.map(d => clean(d, 60)).filter(Boolean))];
     check(departments.length && departments.length <= 30, "List between 1 and 30 departments.");
     check(Number.isFinite(input.gps_flag_m) && input.gps_flag_m >= 10 && input.gps_flag_m <= 100000, "Distance threshold must be between 10 and 100,000 metres.");
@@ -575,9 +610,9 @@ export async function saveDirEntry(id: number | null, input: { kind: DirKind; na
     // An AC's edit leaves the trainer's links to other coordinators' centres as they were.
     let centre_ids: number[] = [];
     if (input.kind === "trainer") {
-      const cs = await ok(db().from("centres").select("id, ac_id").eq("active", true)) as { id: number; ac_id: string | null }[];
-      const mine = new Set(cs.filter(c => me.role === "iaqc" || c.ac_id === me.id).map(c => c.id));
-      const kept = me.role === "ac" && old ? old.centre_ids.filter(i => !mine.has(i)) : [];
+      const cs = await ok(db().from("centres").select("id, ac_id, district").eq("active", true)) as { id: number; ac_id: string | null; district: string }[];
+      const mine = new Set(cs.filter(c => (me.role === "iaqc" ? inScope(me, c.district) : c.ac_id === me.id)).map(c => c.id));
+      const kept = (me.role === "ac" || me.district) && old ? old.centre_ids.filter(i => !mine.has(i)) : []; // links outside this user's reach stay as they were
       centre_ids = [...new Set([...kept, ...(input.centre_ids ?? []).map(Number).filter(i => mine.has(i))])];
       check(centre_ids.length, "Choose at least one centre for this trainer.");
     }
@@ -588,7 +623,11 @@ export async function saveDirEntry(id: number | null, input: { kind: DirKind; na
       // An AC proposes entries for their own centres' districts; an edit may keep the entry's existing district.
       district = mine.find(x => x.toLowerCase() === d.toLowerCase()) ?? (old && (old.district ?? "") === d ? old.district : null);
       check(district || (old && !old.district && !d), "Choose one of your ASOs.");
-    } else district = d ? await validDistrict(d) : null;
+    } else {
+      district = d ? await validDistrict(d) : null;
+      // A district-limited IAQA Coordinator keeps to entries of their own districts (not the all-district ones).
+      check(!me.district || (district && inScope(me, district) && (!old || (old.district && inScope(me, old.district)))), "Choose one of your ASOs.");
+    }
     const trainer = input.kind === "trainer";
     const row = { kind: input.kind, name: clean(input.name, 100), phone: clean(input.phone, 40), email: clean(input.email, 120), notes: clean(input.notes, 1000), district,
       qualification: trainer ? clean(input.qualification, 200) : "", division: trainer ? clean(input.division, 100) : "", gctid: trainer ? clean(input.gctid, 40) : "", centre_ids, active: input.active !== false };
@@ -613,6 +652,10 @@ export async function reviewDirChange(id: number, verify: boolean, remark: strin
     const me = await guard("iaqc");
     const note = clean(remark, 1000);
     check(verify || note, "Give a remark explaining the rejection.");
+    if (me.district) {
+      const { data: p } = await db().from("directory_changes").select("district").eq("id", id).maybeSingle();
+      check(p?.district && inScope(me, p.district), "That submission is outside your districts.");
+    }
     const [c] = await ok(db().from("directory_changes").update({ status: verify ? "Verified" : "Rejected", reviewed_by: me.id, reviewed_at: new Date().toISOString(), remark: note })
       .eq("id", id).eq("status", "Pending").select("*")) as DirChange[];
     check(c, "This submission has already been reviewed.");
@@ -630,6 +673,10 @@ export async function deleteDirEntry(id: number, kind: DirKind) {
   return run(async () => {
     const me = await guard("iaqc");
     check(Object.hasOwn(DIRECTORY, kind), "Choose a list.");
+    if (me.district) {
+      const { data: e } = await db().from("directory").select("district").eq("id", id).maybeSingle();
+      check(e?.district && inScope(me, e.district), "That entry is outside your districts.");
+    }
     // Pending edits of a removed entry can no longer be applied.
     await ok(db().from("directory_changes").update({ status: "Rejected", reviewed_by: me.id, reviewed_at: new Date().toISOString(), remark: "The entry was removed from the Directory." })
       .eq("entry_id", id).eq("status", "Pending"));
@@ -642,8 +689,8 @@ export async function deleteDirEntry(id: number, kind: DirKind) {
 
 /** The centre, if this user may maintain its infrastructure: IAQA any centre, an Area Coordinator their own active ones. */
 async function infraCentre(me: Me, centreId: number) {
-  const { data: c } = await db().from("centres").select("id, code, ac_id, active").eq("id", centreId).maybeSingle();
-  check(c && (me.role === "iaqc" || (c.active && c.ac_id === me.id)), "Choose one of your centres.");
+  const { data: c } = await db().from("centres").select("id, code, ac_id, active, district").eq("id", centreId).maybeSingle();
+  check(c && (me.role === "iaqc" ? inScope(me, c.district) : c.active && c.ac_id === me.id), "Choose one of your centres.");
   return c as { id: number; code: string };
 }
 
@@ -685,6 +732,7 @@ export async function recordCheck(assessmentId: number, input: { subject: "infra
     check(outcome === "Verified" || note, "Describe the discrepancy observed.");
     const { data: a } = await db().from("assessments").select("id, centre_id").eq("id", assessmentId).maybeSingle();
     check(a, "Report not found.");
+    await centreScope(me, a.centre_id);
     const { data: item } = input.subject === "infrastructure"
       ? await db().from("infrastructure").select("name").eq("id", input.subject_id).eq("centre_id", a.centre_id).maybeSingle()
       : await db().from("directory").select("name").eq("id", input.subject_id).eq("kind", "trainer").contains("centre_ids", [a.centre_id]).maybeSingle();
@@ -701,7 +749,7 @@ const REF_BUCKET = "reference";
 /** Categories are whatever the IAQA Coordinator names them; none are built in. */
 export async function saveRefCategory(id: number | null, name: string) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const n = clean(name, 80);
     check(n, "Enter the category name.");
     const { data: dup } = await db().from("reference_categories").select("id").ilike("name", n.replace(/[\\%_]/g, "\\$&")).neq("id", id ?? 0).limit(1);
@@ -715,7 +763,7 @@ export async function saveRefCategory(id: number | null, name: string) {
 /** Only an empty category can be deleted, so no reference data is lost by it. */
 export async function deleteRefCategory(id: number) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const { count } = await db().from("reference_items").select("id", { count: "exact", head: true }).eq("category_id", id);
     check(!count, "Move or delete this category's reference data first.");
     const [c] = await ok(db().from("reference_categories").delete().eq("id", id).select("name"));
@@ -729,7 +777,7 @@ export async function deleteRefCategory(id: number) {
  *  Form fields: id (blank = new), category_id, title, content, file (optional; an update without one keeps the current file), remove_file. */
 export async function saveRefItem(form: FormData) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const id = Number(form.get("id")) || null, category_id = Number(form.get("category_id"));
     const title = clean(form.get("title"), 150), content = clean(form.get("content"), 20000);
     const f = form.get("file"), file = f instanceof File && f.size > 0 ? f : null;
@@ -767,7 +815,7 @@ export async function saveRefItem(form: FormData) {
 /** Removes an item with its update history and files. The audit log keeps the record that it existed. */
 export async function deleteRefItem(id: number) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const vs = await ok(db().from("reference_versions").select("title, file_path").eq("item_id", id).order("id", { ascending: false })) as { title: string; file_path: string | null }[];
     check(vs.length, "This item no longer exists.");
     await ok(db().from("reference_items").delete().eq("id", id));
@@ -817,7 +865,7 @@ const FEEDBACK_BUCKET = "feedback";
 
 export async function saveFeedbackDraft(raw: unknown) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     await ok(db().from("feedback_form").update({ draft: cleanForm(raw), updated_at: new Date().toISOString(), updated_by: me.id }).eq("id", 1));
     await audit(me, "FEEDBACK_DRAFT_SAVED");
   });
@@ -826,7 +874,7 @@ export async function saveFeedbackDraft(raw: unknown) {
 /** Makes the draft what students see, as a new version. Earlier versions stay untouched for the responses that used them. The public link does not change. */
 export async function publishFeedback(raw: unknown) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const form = cleanForm(raw), errs = formErrors(form);
     check(!errs.length, errs.join(" "));
     await ok(db().from("feedback_form").update({ draft: form, updated_at: new Date().toISOString(), updated_by: me.id }).eq("id", 1));
@@ -844,7 +892,7 @@ export async function publishFeedback(raw: unknown) {
 /** Opens or closes collection. Closing removes nothing. */
 export async function setFeedbackActive(active: boolean) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     if (active) check((await getFeedbackForm()).published, "Publish the form before opening collection.");
     await ok(db().from("feedback_form").update({ active: !!active }).eq("id", 1));
     await audit(me, active ? "FEEDBACK_OPENED" : "FEEDBACK_CLOSED");
@@ -853,7 +901,7 @@ export async function setFeedbackActive(active: boolean) {
 
 export async function verifyFeedback(id: number) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const done = await ok(db().from("feedback_responses").update({ status: "Verified", verified_at: new Date().toISOString(), verified_by: me.id }).eq("id", id).eq("status", "Pending Verification").select("id"));
     check(done.length, "This response is already verified.");
     await audit(me, "FEEDBACK_VERIFIED", `#${id}`);
@@ -863,7 +911,7 @@ export async function verifyFeedback(id: number) {
 /** A one-minute download link for a file a student attached. The path comes only from the stored answer. */
 export async function feedbackFileUrl(id: number, questionId: string): Promise<Result> {
   try {
-    await guard("iaqc");
+    await guardHead();
     const { data: r } = await db().from("feedback_responses").select("answers").eq("id", id).maybeSingle();
     const f = r?.answers?.[questionId] as FbFile | undefined;
     if (!f?.path) return { error: "This file is no longer available." };
@@ -964,7 +1012,7 @@ export async function acceptShare(id: number, reply: string) {
 
 export async function deleteShare(id: number) {
   return run(async () => {
-    const me = await guard("iaqc");
+    const me = await guardHead();
     const [r] = await ok(db().from("info_shares").delete().eq("id", id).select("subject"));
     check(r, "Item not found.");
     await audit(me, "INFO_DELETED", `#${id} ${r.subject}`);

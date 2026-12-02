@@ -1,14 +1,15 @@
 import { Suspense } from "react";
 import Loading from "../../loading";
-import { requireRole } from "@/lib/auth";
+import { districtList, requireRole } from "@/lib/auth";
 import { getAsos, getCentres, getUsers } from "@/lib/data";
 import { CentresManager } from "./CentresManager";
 
 export const metadata = { title: "Centres" };
 
 async function CentresPage() {
-  await requireRole("iaqc");
-  const [centres, users, asos] = await Promise.all([getCentres(), getUsers(), getAsos()]);
+  const me = await requireRole("iaqc"); // a district-limited coordinator gets only their districts' centres
+  const [centres, users, all] = await Promise.all([getCentres({ district: me.district }), getUsers(), getAsos()]);
+  const asos = me.district ? districtList(me.district) : all;
   return <CentresManager centres={centres} acs={users.filter(u => u.role === "ac").map(u => ({ id: u.id, name: u.name, username: u.username, active: u.active }))}
     asos={asos} directorList={users.filter(u => u.role === "cmd" && u.district && u.active).map(u => ({ name: u.name, district: u.district! }))} />;
 }

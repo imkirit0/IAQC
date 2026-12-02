@@ -37,8 +37,8 @@ const STATUS_BADGE = { Pending: "b-yellow", Verified: "b-green", Rejected: "b-re
 type Editing = Partial<DirEntry> & { kind: DirKind; resubmit?: boolean };
 
 /** iaqc edits the live list and verifies submissions; ac proposes additions and edits (pending until verified); read = view only. */
-export function DirectoryManager({ entries, submissions, districts, centres, infra, mode, myDistrict }: { entries: DirEntry[]; submissions: DirChange[]; districts: string[]; centres: CentreLite[]; infra: Infra[];
-  mode: "iaqc" | "ac" | "read"; myDistrict: string | null }) {
+export function DirectoryManager({ entries, submissions, districts, centres, infra, mode, myDistrict, limited }: { entries: DirEntry[]; submissions: DirChange[]; districts: string[]; centres: CentreLite[]; infra: Infra[];
+  mode: "iaqc" | "ac" | "read"; myDistrict: string | null; limited?: boolean }) {
   const router = useRouter(), toast = useToast();
   const [kind, setKind] = useState<DirKind>("trainer"), [q, setQ] = useState(""), [district, setDistrict] = useState(""), [onInfra, setOnInfra] = useState(false);
   const [editing, setEditing] = useState<Editing | null>(null), [rejecting, setRejecting] = useState<DirChange | null>(null);
@@ -173,7 +173,7 @@ export function DirectoryManager({ entries, submissions, districts, centres, inf
           </div>
           {myDistrict ? <p className="small faint">ASO: {myDistrict}</p>
             : <label className="f"><span>ASO</span><select name="district" defaultValue={editing.district ?? (mode === "ac" ? districts[0] ?? "" : "")}>
-              {(mode === "iaqc" || (editing.id && !editing.district)) && <option value="">All ASOs</option>}
+              {((mode === "iaqc" && !limited) || (editing.id && !editing.district)) && <option value="">All ASOs</option>}
               {editing.district && !districts.includes(editing.district) && <option>{editing.district}</option>}
               {districts.map(d => <option key={d}>{d}</option>)}</select></label>}
           <label className="f"><span>{DIRECTORY[editing.kind].notes} (optional)</span><textarea name="notes" defaultValue={editing.notes} /></label>

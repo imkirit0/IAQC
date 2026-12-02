@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Loading from "../../../loading";
-import { requireRole } from "@/lib/auth";
+import { requireHead } from "@/lib/auth";
 import { allFeedback, feedbackVersions } from "@/lib/data";
 import { FB_TYPES, feedbackStats } from "@/lib/feedback";
 import { Ledger, PageHead } from "@/components/ui";
@@ -9,7 +9,7 @@ import { FeedbackTabs } from "../Tabs";
 export const metadata = { title: "Feedback statistics" };
 
 async function Statistics() {
-  await requireRole("iaqc");
+  await requireHead();
   const [rows, versions] = await Promise.all([allFeedback({}), feedbackVersions()]);
   const stats = feedbackStats(versions, rows), pending = rows.filter(r => r.status !== "Verified").length;
   return (

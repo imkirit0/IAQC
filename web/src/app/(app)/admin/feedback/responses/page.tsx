@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import Form from "next/form";
 import Link from "next/link";
 import Loading from "../../../loading";
-import { requireRole } from "@/lib/auth";
+import { requireHead } from "@/lib/auth";
 import { FEEDBACK_PAGE_SIZE, feedbackCounts, listFeedback, type FbFilter } from "@/lib/data";
 import { answerText } from "@/lib/feedback";
 import { fmtDT } from "@/lib/format";
@@ -15,7 +15,7 @@ export const metadata = { title: "Feedback responses" };
 type Props = { searchParams: Promise<FbFilter & { page?: string }> };
 
 async function Responses({ searchParams }: Props) {
-  await requireRole("iaqc");
+  await requireHead();
   const sp = await searchParams, page = Math.max(1, Math.floor(Number(sp.page)) || 1);
   const filter: FbFilter = { status: sp.status, from: sp.from, to: sp.to, q: sp.q };
   const query = new URLSearchParams(Object.entries(filter).filter((e): e is [string, string] => !!e[1]));

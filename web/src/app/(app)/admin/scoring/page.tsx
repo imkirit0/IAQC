@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Loading from "../../loading";
-import { requireRole } from "@/lib/auth";
+import { requireHead } from "@/lib/auth";
 import { getSettings } from "@/lib/data";
 import { PageHead, Reveal } from "@/components/ui";
 import { LEVELS, STANDING_VISITS } from "@/lib/scoring";
@@ -10,7 +10,7 @@ import { SupportSettings } from "./SupportSettings";
 export const metadata = { title: "Settings" };
 
 async function ScoringPage() {
-  await requireRole("iaqc");
+  await requireHead();
   const st = await getSettings();
   return (
     <>

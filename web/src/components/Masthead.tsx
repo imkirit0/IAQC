@@ -18,15 +18,16 @@ const NAV: Record<Role, [string, string, IconName][]> = {
   ac: [["/visits", "My centres", "centre"], ["/attendance", "My attendance", "pin"], ["/support", "My support requests", "inbox"], ["/sharing", "Info sharing", "share"], ["/directory", "Directory", "users"], ["/reference", "Reference data", "log"]],
   dept: [["/support", "Assigned requests", "inbox"], ["/sharing", "Info sharing", "share"], ["/directory", "Directory", "users"], ["/reference", "Reference data", "log"]],
 };
+const HEAD_ONLY = ["/admin/feedback", "/admin/users", "/admin/checklist", "/admin/scoring", "/admin/audit"];
 const ROLE_LABEL: Record<Role, string> = { ac: "Area Coordinator", iaqc: "IAQA Coordinator", cmd: "CMD, Super Admin", dept: "Department In-Charge" };
 
 /** inbox = support requests waiting on this user (overdue ones, for CMD), shown as a count on the Support tab; shares = items waiting for their acceptance. */
 export function Masthead({ me, inbox, shares }: { me: { name: string; username: string; role: Role; district: string | null; department: string | null }; inbox: number; shares: number }) {
   const path = usePathname();
-  // District PROs have no Directory (the page refuses them too).
-  const nav = NAV[me.role].filter(([href]) => !(href === "/directory" && me.role === "dept" && me.department === DIRECTORY.pro.dept));
+  // District PROs have no Directory; a district-limited IAQA Coordinator has no settings or account pages (those pages refuse them too).
+  const nav = NAV[me.role].filter(([href]) => !(href === "/directory" && me.role === "dept" && me.department === DIRECTORY.pro.dept) && !(me.role === "iaqc" && me.district && HEAD_ONLY.includes(href)));
   const counts: Record<string, number> = { "/support": inbox, "/sharing": shares };
-  const role = me.department ? `${me.department} In-Charge${me.district ? `, ${me.district}` : ""}` : me.district ? `ASO Director, ${me.district}` : ROLE_LABEL[me.role];
+  const role = me.department ? `${me.department} In-Charge${me.district ? `, ${me.district}` : ""}` : me.role === "iaqc" ? `${ROLE_LABEL.iaqc}${me.district ? `, ${me.district}` : ""}` : me.district ? `ASO Director, ${me.district}` : ROLE_LABEL[me.role];
   const [open, setOpen] = useState(false), [pw, setPw] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   // Scorecards belong to the ranking tab.

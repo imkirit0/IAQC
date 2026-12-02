@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import Loading from "../../../../loading";
-import { requireRole } from "@/lib/auth";
+import { requireHead } from "@/lib/auth";
 import { getFeedbackResponse } from "@/lib/data";
 import { answerText, FB_TYPES, type FbFile, type FbQuestion, type FbAnswer } from "@/lib/feedback";
 import { fmtDT } from "@/lib/format";
@@ -19,7 +19,7 @@ function outOf(q: FbQuestion, a: FbAnswer) {
 }
 
 async function Response({ params }: Props) {
-  await requireRole("iaqc");
+  await requireHead();
   const id = Number((await params).id);
   const r = Number.isSafeInteger(id) ? await getFeedbackResponse(id) : null;
   if (!r) notFound();
