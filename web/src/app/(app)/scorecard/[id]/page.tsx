@@ -11,7 +11,7 @@ import { PrintButton } from "@/components/PrintButton";
 import { TrendChart } from "@/components/TrendChart";
 import { Gauge } from "@/components/Gauge";
 import { AlertTag, Badge, CountUp, Ledger, LocationNote, PageHead, Reveal, ScoreBar } from "@/components/ui";
-import { STATUS_LABEL, type Status } from "@/lib/scoring";
+import { LEVELS, STATUS_LABEL, type Status } from "@/lib/scoring";
 import { AssessmentPicker, ItemsTable, AddReview, RiskLevelControl } from "./parts";
 
 export const metadata = { title: "Centre scorecard" };
@@ -44,14 +44,14 @@ async function Scorecard({ params, searchParams }: { params: Promise<{ id: strin
         <>
           <Reveal className="card sc-hero" style={{ marginBottom: 22 }}>
             <div className="sc-score">
-              <Gauge score={a.score} thresholds={a.thresholds} />
+              <Gauge score={sc.overall.score} thresholds={sc.thresholds} />
               <div>
-                <div className="small faint">Compliance score</div>
-                <div className="big-score" style={{ margin: "6px 0 12px" }}>{a.score == null ? "—" : <CountUp to={a.score} decimals={2} />}<small>%</small></div>
-                <div className="row" style={{ gap: 10 }}><Badge c={a.category} /><AlertTag n={a.alerts.length} />
+                <div className="small faint">Centre score · {sc.overall.visits > 1 ? `last ${sc.overall.visits} visits, latest counting most` : "one visit so far"}</div>
+                <div className="big-score" style={{ margin: "6px 0 12px" }}>{sc.overall.score == null ? "—" : <CountUp to={sc.overall.score} decimals={2} />}<small>%</small></div>
+                <div className="row" style={{ gap: 10 }}><Badge c={sc.overall.category} /><span className="small muted">Risk <b>{pct(sc.overall.risk)}</b></span></div>
+                <div className="row small muted" style={{ gap: 10, marginTop: 12 }}><span>This visit <b>{pct(a.score)}</b> · {a.earned} of {a.max} applicable points</span><Badge c={a.category} bare /><AlertTag n={a.alerts.length} />
                   {me.role === "iaqc" && <RiskLevelControl assessmentId={a.id} current={a.category} computed={a.computed_category} overridden={!!a.override} />}</div>
                 {a.override && <div className="override-note"><b>Set by IAQA</b> · {a.override.by}, {fmtDate(a.override.at)} · computed level {a.computed_category}<span>{a.override.note}</span></div>}
-                <div className="small muted" style={{ marginTop: 10 }}>Risk <b>{pct(a.risk)}</b> · {a.earned} of {a.max} applicable points</div>
               </div>
             </div>
             <dl className="info-list sc-facts">
@@ -95,7 +95,7 @@ async function Scorecard({ params, searchParams }: { params: Promise<{ id: strin
               </table></div>
               <div className="formula">Compliance = earned ÷ applicable maximum × 100 = {a.earned} ÷ {a.max} × 100 = <b>{pct(a.score)}</b>. Risk = 100 − compliance = <b>{pct(a.risk)}</b>.{" "}
                 Each response earns a share of the criterion weight: Compliant {a.factors.C}%, Partially {a.factors.P}%, Non-compliant {a.factors.N}%. Not Applicable is excluded from the maximum.
-                Thresholds: Green ≥ {a.thresholds.green}%, Yellow ≥ {a.thresholds.yellow}%.</div>
+                Levels: {a.thresholds.map((c, i) => `${LEVELS[i + 1]} ≥ ${c}%`).join(", ")}; below {a.thresholds[0]}% is {LEVELS[0]}.</div>
             </Reveal>
             <Reveal delay={0.12} className="card" style={{ marginTop: 22 }}><ItemsTable items={a.items} /></Reveal>
             <Reveal delay={0.13} className="card" style={{ marginTop: 22 }}>

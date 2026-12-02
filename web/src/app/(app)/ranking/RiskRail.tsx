@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { RankRow } from "@/lib/data";
+import { LEVELS } from "@/lib/scoring";
 import { Icon } from "@/components/Icon";
 import { Distribution, Reveal, TrendCell } from "@/components/ui";
 
@@ -7,7 +8,7 @@ import { Distribution, Reveal, TrendCell } from "@/components/ui";
 export function RiskRail({ centres }: { centres: RankRow[] }) {
   const crit = centres.filter(c => c.alerts.length);
   const rising = centres.filter(c => (c.trend ?? 0) < 0).sort((a, b) => a.trend! - b.trend!);
-  const cats: [string, number][] = ["Green", "Yellow", "Red", "Not Assessed"].map(k => [k, centres.filter(c => c.category === k).length]);
+  const cats: [string, number][] = [...LEVELS].reverse().concat("Not Assessed" as never).map(k => [k, centres.filter(c => c.category === k).length]);
   return (
     <aside className="rail-row" aria-label="Risk summary">
       <Reveal delay={0.1} className="card" style={{ borderColor: "var(--crit-rule)" }}>

@@ -28,7 +28,11 @@ export async function requireRole(...roles: Role[]): Promise<Me> {
 }
 
 /** District-scoped accounts may only see centres in their district. */
-export const inScope = (me: Me, district: string) => !me.district || me.district.toLowerCase() === district.toLowerCase();
+export const inScope = (me: Me, district: string) => hasDistrict(me.district, district);
+/** A Department In-Charge may cover several districts, stored as "A, B" (ASO names cannot contain a comma: addAso refuses it). */
+export const districtList = (d: string | null | undefined) => (d ? d.split(",").map(s => s.trim()).filter(Boolean) : []);
+/** Whether an account's district setting covers `district`; an account without one covers all. */
+export const hasDistrict = (mine: string | null | undefined, district: string) => !mine || districtList(mine).some(d => d.toLowerCase() === district.toLowerCase());
 
 /** Area Coordinators and ASO Directors raise support requests; CMD itself only monitors. */
 export const canRequest = (me: Me) => me.role === "ac" || (me.role === "cmd" && !!me.district);

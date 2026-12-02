@@ -1,13 +1,31 @@
 "use client";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { Icon } from "./Icon";
 
 type Toast = { id: number; msg: string; bad?: boolean };
 const ToastCtx = createContext<(msg: string, bad?: boolean) => void>(() => {});
 export const useToast = () => useContext(ToastCtx);
 
+// A table (.tw) too wide for its box becomes stacked cards (.stack in globals.css), on any screen; it goes back once the box is wide enough again.
+// ponytail: the width it needs is remembered from when it last overflowed, so a table whose rows got narrower stays stacked until the box next resizes.
+function useTableFit() {
+  useEffect(() => {
+    const need = new WeakMap<Element, number>();
+    const fit = (w: Element) => {
+      if (w.classList.contains("stack")) { if (w.clientWidth < (need.get(w) ?? 0)) return; w.classList.remove("stack"); }
+      if (w.scrollWidth > w.clientWidth + 1) { need.set(w, w.scrollWidth); w.classList.add("stack"); }
+    };
+    const ro = new ResizeObserver(es => es.forEach(e => fit(e.target)));
+    const scan = () => document.querySelectorAll(".tw").forEach(w => ro.observe(w));
+    const mo = new MutationObserver(scan);
+    scan(); mo.observe(document.body, { childList: true, subtree: true });
+    return () => { ro.disconnect(); mo.disconnect(); };
+  }, []);
+}
+
 export function Providers({ children }: { children: ReactNode }) {
+  useTableFit();
   const [toasts, setToasts] = useState<Toast[]>([]);
   const push = useCallback((msg: string, bad?: boolean) => {
     const id = Date.now() + Math.random();

@@ -1,3 +1,5 @@
+import { levelOf } from "./scoring";
+
 /** One timezone for every displayed date and deadline, wherever the page renders (server or browser). */
 export const TZ = "Asia/Kolkata";
 export const pct = (v: number | null | undefined) => (v == null ? "—" : `${(+v).toFixed(2)}%`);
@@ -9,7 +11,11 @@ export const ref = (id: number) => `IAQA-${String(id).padStart(5, "0")}`;
 export const initials = (name: string) => name.replace(/\(.*\)/, "").trim().split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
 export const today = () => new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD in local time
 
-export const CAT_CLASS: Record<string, string> = { Green: "b-green", Yellow: "b-yellow", Red: "b-red" };
-export const CAT_LABEL: Record<string, string> = { Green: "Green · Low risk", Yellow: "Yellow · Moderate", Red: "Red · High risk" };
-export const catColor = (c: string) => ({ Green: "var(--green-mark)", Yellow: "var(--amber-mark)", Red: "var(--red-mark)" } as Record<string, string>)[c] ?? "var(--grey-mark)";
-export const categoryOf = (v: number | null, th: { green: number; yellow: number }) => (v == null ? "Unscorable" : v >= th.green ? "Green" : v >= th.yellow ? "Yellow" : "Red");
+/** Risk levels are styled by position: lv0 (Dark Red) to lv5 (Light Green). Empty for anything that is not a level. */
+export const lvClass = (c: string) => (levelOf(c) < 0 ? "" : `lv${levelOf(c)}`);
+export const LEVEL_NOTE = ["Critical risk", "High risk", "Elevated risk", "Moderate risk", "Low risk", "Very low risk"];
+export const catLabel = (c: string) => (levelOf(c) < 0 ? c : `${c} · ${LEVEL_NOTE[levelOf(c)]}`);
+export const lvColor = (i: number) => `var(--lv${i})`;
+export const catColor = (c: string) => (levelOf(c) < 0 ? "var(--grey-mark)" : lvColor(levelOf(c)));
+/** The two red levels: what the overview counts as "Red" and lists for attention. */
+export const isRed = (c: string) => c === "Dark Red" || c === "Red";

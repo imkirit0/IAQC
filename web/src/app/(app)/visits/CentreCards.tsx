@@ -3,12 +3,13 @@ import Link from "next/link";
 import { motion } from "motion/react";
 import { useStorageValue } from "@/lib/client";
 import { Icon } from "@/components/Icon";
-import { fmtDate } from "@/lib/format";
+import { fmtDate, lvClass } from "@/lib/format";
+import { levelOf } from "@/lib/scoring";
 import { draftKey } from "./draft";
 
 type C = { id: number; code: string; name: string; location: string; district: string; last_visit: string | null; status: string | null };
 /** Spoken names for the status colours. Anything else (no report yet, or an unscorable one) is the neutral indicator. */
-const STATUS: Record<string, string> = { Green: "Satisfactory", Yellow: "Needs improvement", Red: "Critical attention required" };
+const STATUS = ["Critical attention required", "Serious attention required", "Needs improvement", "Fair", "Satisfactory", "Excellent"];
 
 /** open = centres with a verified visit in progress today. */
 export function CentreCards({ userId, centres, open }: { userId: string; centres: C[]; open: number[] }) {
@@ -26,7 +27,7 @@ export function CentreCards({ userId, centres, open }: { userId: string; centres
             <div className="bd">
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <div className="code">{c.code}</div>
-                <span className={`status-dot ${STATUS[c.status ?? ""] ? c.status : ""}`} role="img" aria-label={`IAQA status: ${STATUS[c.status ?? ""] ?? "not yet evaluated"}`} />
+                <span className={`status-dot ${lvClass(c.status ?? "")}`} role="img" aria-label={`IAQA status: ${STATUS[levelOf(c.status ?? "")] ?? "not yet evaluated"}`} />
               </div>
               <h2 style={{ margin: "4px 0 6px" }}>{c.name}</h2>
               <div className="small muted" style={{ marginBottom: 14 }}>{c.location}, {c.district}<br />Last visit {fmtDate(c.last_visit)}</div>

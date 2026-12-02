@@ -62,6 +62,12 @@ export function DirectoryManager({ entries, submissions, districts, centres, inf
     if (r.error) return toast(r.error, true);
     toast("Entry removed"); router.refresh();
   }
+  /** Active ⇄ inactive in one click; an Area Coordinator's change waits for verification like any other edit. */
+  async function setActive(e: DirEntry, active: boolean) {
+    const r = await saveDirEntry(e.id, { ...e, district: e.district ?? "", active });
+    if (r.error) return toast(r.error, true);
+    toast(mode === "ac" ? "Status change sent to the IAQA Coordinator for verification" : `${e.name} marked ${active ? "active" : "inactive"}`); router.refresh();
+  }
   async function verify(c: DirChange) {
     const r = await reviewDirChange(c.id, true, "");
     if (r.error) return toast(r.error, true);
@@ -86,7 +92,8 @@ export function DirectoryManager({ entries, submissions, districts, centres, inf
               return (
                 <tr key={c.id}>
                   <td data-l="List">{DIRECTORY[c.kind].label}</td>
-                  <td data-l="Change" className="small">{c.entry_id ? <>Edit{cur && cur.name !== c.name ? <> of <b>{cur.name}</b></> : null}</> : "New entry"}</td>
+                  <td data-l="Change" className="small">{c.entry_id ? <>Edit{cur && cur.name !== c.name ? <> of <b>{cur.name}</b></> : null}</> : "New entry"}
+                    {(cur ? (cur.active === false) !== (c.active === false) : c.active === false) && <div><b>Mark {c.active === false ? "inactive" : "active"}</b></div>}</td>
                   <td data-l="Name"><b>{c.name}</b>{c.notes && <div className="small muted">{c.notes}</div>}
                     {c.kind === "trainer" && <div className="small muted">{[c.gctid && `GCTID ${c.gctid}`, c.qualification, c.division, ...centresOf(c)].filter(Boolean).join(" · ")}</div>}</td>
                   <td data-l="Phone / email" className="small">{[c.phone, c.email].filter(Boolean).join(" · ")}</td>
@@ -117,8 +124,8 @@ export function DirectoryManager({ entries, submissions, districts, centres, inf
         <div className="tw"><table>
           <thead><tr><th>Name</th>{isTrainer && <><th>GCTID</th><th>Qualification</th><th>Division</th><th>Centres</th></>}<th>Phone</th><th>Email</th><th>ASO</th><th>{DIRECTORY[kind].notes}</th>{canEdit && <th />}</tr></thead>
           <tbody>{rows.map(e => (
-            <tr key={e.id}>
-              <td data-l="Name"><b>{e.name}</b></td>
+            <tr key={e.id} className={e.active === false ? "inactive" : ""}>
+              <td data-l="Name"><b>{e.name}</b>{e.active === false && <> <span className="chip">Inactive</span></>}</td>
               {isTrainer && <>
                 <td data-l="GCTID" className="nowrap">{e.gctid || <span className="faint">—</span>}</td>
                 <td data-l="Qualification">{e.qualification || <span className="faint">—</span>}</td>
@@ -131,6 +138,7 @@ export function DirectoryManager({ entries, submissions, districts, centres, inf
               <td data-l={DIRECTORY[kind].notes} className="small muted">{e.notes}</td>
               {canEdit && <td data-l="" className="nowrap right">
                 {mode === "iaqc" && <><button className="btn sm quiet" onClick={() => remove(e)}>Remove</button>{" "}</>}
+                <button className="btn sm quiet" onClick={() => setActive(e, e.active === false)}>Mark {e.active === false ? "active" : "inactive"}</button>{" "}
                 <button className="btn sm" onClick={() => setEditing(e)}>Edit</button>
               </td>}
             </tr>
@@ -144,7 +152,7 @@ export function DirectoryManager({ entries, submissions, districts, centres, inf
         onSubmit={async f => {
           const v = formData(f);
           const r = await saveDirEntry(editing?.id ?? null, { kind: editing!.kind, name: v.name, phone: v.phone, email: v.email, district: v.district ?? "", notes: v.notes,
-            qualification: v.qualification, division: v.division, gctid: v.gctid, centre_ids: new FormData(f).getAll("centre_ids").map(Number) });
+            qualification: v.qualification, division: v.division, gctid: v.gctid, centre_ids: new FormData(f).getAll("centre_ids").map(Number), active: !editing?.id || v.active === "on" });
           if (r.error) return r.error;
           toast(mode === "ac" ? "Sent to the IAQA Coordinator for verification" : editing?.id ? "Entry updated" : "Entry added"); router.refresh();
         }}>
@@ -169,6 +177,7 @@ export function DirectoryManager({ entries, submissions, districts, centres, inf
               {editing.district && !districts.includes(editing.district) && <option>{editing.district}</option>}
               {districts.map(d => <option key={d}>{d}</option>)}</select></label>}
           <label className="f"><span>{DIRECTORY[editing.kind].notes} (optional)</span><textarea name="notes" defaultValue={editing.notes} /></label>
+          {editing.id && <label className="check"><input type="checkbox" name="active" defaultChecked={editing.active !== false} /> Active (untick if this person no longer works here)</label>}
         </>}
       </Modal>
 

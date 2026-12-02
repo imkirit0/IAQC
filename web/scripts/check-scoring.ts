@@ -1,11 +1,11 @@
 // Offline self-check of the scoring engine safeguards. Run: npm run check
 import assert from "node:assert/strict";
 import { attendanceRows, attRange, istDay, isJpeg } from "../src/lib/attendance";
-import { compute, validateResponses, type Snapshot } from "../src/lib/scoring";
+import { category, compute, LEVELS, standing, validateResponses, type Category, type Snapshot } from "../src/lib/scoring";
 
 const snap: Snapshot = {
   version: 1,
-  rules: { factors: { C: 100, P: 50, N: 0 }, thresholds: { green: 85, yellow: 70 } },
+  rules: { factors: { C: 100, P: 50, N: 0 }, thresholds: [50, 60, 70, 80, 90] },
   sections: [{ id: 1, name: "S", criteria: [
     { id: 1, text: "a", description: "", priority: "Critical", weight: 10, critical: true, mandatory: true },
     { id: 2, text: "b", description: "", priority: "Low", weight: 1, critical: false, mandatory: false },
@@ -14,7 +14,7 @@ const snap: Snapshot = {
 
 let r = compute(snap, { 1: { status: "C" }, 2: { status: "P" } });
 assert.equal(r.score, Math.round((10.5 / 11) * 10000) / 100);
-assert.equal(r.category, "Green");
+assert.equal(r.category, "Light Green");
 assert.equal(compute(snap, { 1: { status: "NA" }, 2: { status: "NA" } }).status, "Unscorable");
 assert.equal(compute(snap, { 1: { status: "C" } }).score, null, "unanswered must never count as compliant");
 r = compute(snap, { 1: { status: "N", remark: "x" }, 2: { status: "NA" } });
@@ -23,6 +23,25 @@ assert.equal(r.alerts.length, 1, "critical non-compliance raises an alert");
 assert.match(validateResponses(snap, { 1: { status: "N" }, 2: { status: "C" } })[0], /Remark required/);
 assert.match(validateResponses(snap, { 1: { status: "NA" }, 2: { status: "C" } })[0], /Mandatory/);
 assert.equal(validateResponses(snap, { 1: { status: "C" }, 2: { status: "P" } }).length, 0);
+// Six risk levels: a score's level is the number of cut-offs it reaches.
+const th = snap.rules.thresholds;
+assert.deepEqual([49.99, 50, 59.99, 60, 70, 80, 89.99, 90, 100].map(v => category(v, th)), ["Dark Red", "Red", "Red", "Yellow", "Light Yellow", "Green", "Green", "Light Green", "Light Green"]);
+assert.deepEqual([0, 50, 60, 70, 80, 90].map(v => category(v, th)), [...LEVELS], "one level per band, worst to best");
+assert.equal(category(null, th), "Unscorable");
+assert.equal(category(85, { green: 85, yellow: 70 }), "Green", "reports saved under the old three-colour rules use the default cut-offs");
+assert.equal(compute({ ...snap, rules: { ...snap.rules, thresholds: { green: 85, yellow: 70 } as never } }, { 1: { status: "C" }, 2: { status: "C" } }).category, "Light Green");
+// A centre's standing: weighted mean of its last five scored visits, the latest counting most.
+const visit = (score: number | null, category: Category = "Green") => ({ score, category });
+const stand = (...scores: (number | null)[]) => standing(scores.map(s => visit(s)), th);
+assert.equal(stand(90, 90, 90).score, 90);
+assert.equal(stand(95, 60, 95).score, 83.33, "one bad visit still counts");
+assert.equal(stand(60, 75, 90).score, 80, "improving");
+assert.equal(stand(90, 75, 60).score, 70, "declining");
+assert.deepEqual(stand(71.19), { score: 71.19, risk: 28.81, visits: 1, category: "Light Yellow" }, "a single visit is the centre's score");
+assert.equal(stand(0, 100, 100, 100, 100, 100).score, 100, "only the last five visits count");
+assert.deepEqual(stand(90, null, 60), { score: 70, risk: 30, visits: 2, category: "Light Yellow" }, "unscored visits are left out, never counted as zero");
+assert.equal(standing([visit(90), { ...visit(60), override: { category: "Dark Red" } }], th).category, "Dark Red", "IAQA's level on the latest report wins");
+assert.deepEqual(standing([], th), { score: null, risk: null, visits: 0, category: "Not Assessed" });
 console.log("Scoring checks passed.");
 
 // Support-request workflow: role-gated transitions and deadline flags.

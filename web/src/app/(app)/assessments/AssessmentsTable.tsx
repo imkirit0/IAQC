@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Icon } from "@/components/Icon";
 import { AlertTag, Badge } from "@/components/ui";
 import { fmtDate, pct, ref } from "@/lib/format";
+import { LEVELS } from "@/lib/scoring";
 
 type Row = { id: number; centre_id: number; centre_name: string; code: string; district: string; ac_name: string; visit_date: string; score: number | null; category: string; alerts: number; assessed: number; na: number; version: number; override: boolean; location: { status: string; flagged: boolean } | null };
 
@@ -16,7 +17,7 @@ export function AssessmentsTable({ list }: { list: Row[] }) {
     <div className="card">
       <div className="filters">
         <div className="search"><Icon name="search" /><input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search centre, code or coordinator" aria-label="Search assessments" /></div>
-        <select value={cat} onChange={e => setCat(e.target.value)} aria-label="Category"><option value="">All categories</option>{["Red", "Yellow", "Green", "Unscorable"].map(c => <option key={c}>{c}</option>)}</select>
+        <select value={cat} onChange={e => setCat(e.target.value)} aria-label="Category"><option value="">All categories</option>{[...LEVELS, "Unscorable"].map(c => <option key={c}>{c}</option>)}</select>
         <label className="check small" style={{ margin: 0 }}><input type="checkbox" checked={crit} onChange={e => setCrit(e.target.checked)} /> Critical alerts only</label>
         <span className="spacer" /><span className="small faint">{rows.length} of {list.length}</span>
       </div>

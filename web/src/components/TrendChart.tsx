@@ -4,8 +4,8 @@ import { catColor, fmtDate, pct } from "@/lib/format";
 
 type Pt = { visit_date: string; score: number | null; category: string };
 
-/** Compliance trend over visits, drawn over the Green / Yellow / Red bands. */
-export function TrendChart({ hist, th }: { hist: Pt[]; th: { green: number; yellow: number } }) {
+/** Compliance trend over visits, drawn over the six risk-level bands. */
+export function TrendChart({ hist, th }: { hist: Pt[]; th: number[] }) {
   const pts = hist.filter((h): h is Pt & { score: number } => h.score != null);
   if (!pts.length) return <div className="empty">No scored assessments yet.</div>;
   const W = 340, H = 210, L = 30, R = 18, T = 20, B = 30; // sized for the side column so labels stay legible
@@ -19,7 +19,7 @@ export function TrendChart({ hist, th }: { hist: Pt[]; th: { green: number; yell
   const d = pts.map((p, i) => `${i ? "L" : "M"}${x(t[i]).toFixed(1)},${y(p.score).toFixed(1)}`).join("");
   return (
     <svg className="chart" viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="Compliance score trend">
-      {band(th.green, 100, "band-g")}{band(th.yellow, th.green, "band-y")}{band(lo, th.yellow, "band-r")}{ticks}
+      {[lo, ...th].map((from, i) => <g key={i}>{band(from, th[i] ?? 100, `lv${i}`)}</g>)}{ticks}
       <motion.path className="ln" d={d} initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 1.2, ease: [0.16, 1, 0.3, 1] }} />
       {pts.map((p, i) => (
         <motion.g key={i} initial={{ opacity: 0, scale: 0.4 }} animate={{ opacity: 1, scale: 1 }} transition={{ delay: 0.25 + (i / Math.max(1, pts.length - 1)) * 0.9, type: "spring", stiffness: 300, damping: 18 }} style={{ transformOrigin: `${x(t[i])}px ${y(p.score)}px` }}>

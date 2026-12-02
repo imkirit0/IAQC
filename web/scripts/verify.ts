@@ -15,11 +15,11 @@ const anon = createClient(url, pub), admin = createClient(url, secret, { auth: {
 // Reference results for the demo seed (G-TEC Operations/Academics criteria plus the four restored sections) (code → scores in visit order, "alerts" for the latest).
 const EXPECTED: Record<string, { scores: number[]; cat: string; alerts: number }> = {
   "DEMO-EKM-01": { scores: [93.57, 89.05], cat: "Green", alerts: 2 }, "DEMO-EKM-02": { scores: [74.29, 67.38, 50.95], cat: "Red", alerts: 3 },
-  "DEMO-KKD-01": { scores: [68.33, 52.62], cat: "Red", alerts: 3 }, "DEMO-KLM-01": { scores: [96.43, 97.86], cat: "Green", alerts: 0 },
-  "DEMO-KLM-02": { scores: [98.44], cat: "Green", alerts: 0 }, "DEMO-MLP-01": { scores: [93.57, 96.43], cat: "Green", alerts: 0 },
-  "DEMO-MLP-02": { scores: [69.05, 77.14], cat: "Yellow", alerts: 0 }, "DEMO-TSR-01": { scores: [71.19], cat: "Yellow", alerts: 0 },
-  "DEMO-TSR-02": { scores: [98.81], cat: "Green", alerts: 0 }, "DEMO-TVM-01": { scores: [83.1, 87.38, 94.95], cat: "Green", alerts: 0 },
-  "DEMO-TVM-02": { scores: [76.67, 70.48], cat: "Yellow", alerts: 0 }, "DEMO-KKD-02": { scores: [], cat: "Not Assessed", alerts: 0 },
+  "DEMO-KKD-01": { scores: [68.33, 52.62], cat: "Red", alerts: 3 }, "DEMO-KLM-01": { scores: [96.43, 97.86], cat: "Light Green", alerts: 0 },
+  "DEMO-KLM-02": { scores: [98.44], cat: "Light Green", alerts: 0 }, "DEMO-MLP-01": { scores: [93.57, 96.43], cat: "Light Green", alerts: 0 },
+  "DEMO-MLP-02": { scores: [69.05, 77.14], cat: "Light Yellow", alerts: 0 }, "DEMO-TSR-01": { scores: [71.19], cat: "Light Yellow", alerts: 0 },
+  "DEMO-TSR-02": { scores: [98.81], cat: "Light Green", alerts: 0 }, "DEMO-TVM-01": { scores: [83.1, 87.38, 94.95], cat: "Light Green", alerts: 0 },
+  "DEMO-TVM-02": { scores: [76.67, 70.48], cat: "Light Yellow", alerts: 0 }, "DEMO-KKD-02": { scores: [], cat: "Not Assessed", alerts: 0 },
 };
 
 async function main() {

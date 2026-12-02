@@ -12,6 +12,7 @@ import { initials } from "@/lib/format";
 type User = { id: string; username: string; name: string; role: "ac" | "iaqc" | "cmd" | "dept"; area: string; district: string | null; department: string | null; phone?: string | null; email?: string | null; active: boolean; centres: { id: number; code: string }[] };
 type CentreLite = { id: number; code: string; name: string; district: string; ac_id: string | null; ac_name: string | null };
 const ROLE = { ac: "Area Coordinator", iaqc: "IAQA Coordinator", cmd: "CMD, Super Admin", dept: "Department In-Charge" };
+const districts = (f: HTMLFormElement) => new FormData(f).getAll("district").join(", ");
 const roleOf = (u: User) => (u.role === "dept" ? `In-Charge, ${u.department}` : u.district ? "ASO Director" : ROLE[u.role]);
 const tempPassword = () => "Temp@" + Math.random().toString(36).slice(2, 8) + Math.floor(Math.random() * 90 + 10);
 
@@ -80,9 +81,10 @@ function AsoSelect({ asos, value }: { asos: string[]; value?: string }) {
   );
 }
 function DeptDistrict({ asos, value }: { asos: string[]; value?: string }) {
+  const mine = (value ?? "").split(",").map(s => s.trim());
   return (
-    <label className="f"><span>District (sees only requests from centres in it)</span>
-      <select name="district" defaultValue={value ?? ""}><option value="">All districts (head office)</option>{asos.map(a => <option key={a}>{a}</option>)}</select></label>
+    <fieldset className="f pick"><legend>Districts (sees only requests from centres in them; tick none for all districts, head office)</legend>
+      {asos.map(a => <label key={a} className="check"><input type="checkbox" name="district" value={a} defaultChecked={mine.includes(a)} /> {a}</label>)}</fieldset>
   );
 }
 function DeptSelect({ departments, value }: { departments: string[]; value?: string }) {
@@ -194,7 +196,7 @@ export function UsersManager({ users, centres, departments, asos }: { users: Use
 
       <Modal open={creatingDept} onClose={() => setCreatingDept(false)} title="New Department In-Charge" submitLabel="Create account" onSubmit={async f => {
         const v = formData(f);
-        const r = await createUser({ username: v.username, name: v.name, area: "", password: v.password, centre_ids: [], department: v.department, district: v.district });
+        const r = await createUser({ username: v.username, name: v.name, area: "", password: v.password, centre_ids: [], department: v.department, district: districts(f) });
         if (r.error) return r.error;
         done("Department in-charge created");
       }}>
@@ -202,19 +204,19 @@ export function UsersManager({ users, centres, departments, asos }: { users: Use
           <label className="f"><span>Full name</span><input name="name" required /></label>
           <label className="f"><span>Username</span><input name="username" required pattern="[A-Za-z0-9._]+" placeholder="e.g. academics.head" autoCapitalize="none" /></label>
         </div>
-        <div className="grid2"><DeptSelect departments={departments} /><DeptDistrict asos={asos} /></div>
+        <DeptSelect departments={departments} /><DeptDistrict asos={asos} />
         <label className="f"><span>Temporary password (share it securely)</span><input name="password" required minLength={8} defaultValue={creatingDept ? tempPassword() : ""} /></label>
       </Modal>
 
       <Modal open={!!editingDept} onClose={() => setEditingDept(null)} title="Edit Department In-Charge" onSubmit={async f => {
         const v = formData(f);
-        const r = await updateUser(editingDept!.id, { name: v.name, area: "", active: v.active === "on", department: v.department, district: v.district });
+        const r = await updateUser(editingDept!.id, { name: v.name, area: "", active: v.active === "on", department: v.department, district: districts(f) });
         if (r.error) return r.error;
         done("User updated");
       }}>
         {editingDept && <>
           <label className="f"><span>Full name</span><input name="name" required defaultValue={editingDept.name} /></label>
-          <div className="grid2"><DeptSelect departments={departments} value={editingDept.department ?? undefined} /><DeptDistrict asos={asos} value={editingDept.district ?? undefined} /></div>
+          <DeptSelect departments={departments} value={editingDept.department ?? undefined} /><DeptDistrict asos={asos} value={editingDept.district ?? undefined} />
           <label className="check"><input type="checkbox" name="active" defaultChecked={editingDept.active} /> Active account</label>
         </>}
       </Modal>

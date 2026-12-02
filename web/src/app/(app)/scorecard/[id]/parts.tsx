@@ -7,7 +7,8 @@ import { Modal, formData } from "@/components/Modal";
 import { useToast } from "@/components/Providers";
 import { AlertTag } from "@/components/ui";
 import { addReview, setRiskLevel } from "@/app/actions";
-import { STATUS_LABEL, type Item, type Status } from "@/lib/scoring";
+import { levelOf, LEVELS, STATUS_LABEL, type Item, type Status } from "@/lib/scoring";
+import { LEVEL_NOTE, lvClass } from "@/lib/format";
 
 export function AssessmentPicker({ centreId, current, options }: { centreId: number; current: number; options: { id: number; label: string }[] }) {
   const router = useRouter();
@@ -60,7 +61,6 @@ export function ItemsTable({ items }: { items: Item[] }) {
   );
 }
 
-const LEVELS = [["Green", "Low risk"], ["Yellow", "Moderate"], ["Red", "High risk"]] as const;
 
 /** IAQA override of the report's risk level. The computed level stays on record; a reason is required. */
 export function RiskLevelControl({ assessmentId, current, computed, overridden }: { assessmentId: number; current: string; computed: string; overridden: boolean }) {
@@ -78,8 +78,8 @@ export function RiskLevelControl({ assessmentId, current, computed, overridden }
       }}>
         <div className="banner info small"><Icon name="info" /><div>The submitted report and its score stay unchanged. Your decision is recorded with your name and reason, and is shown wherever this report&apos;s risk level appears. The computed level is <b>{computed}</b>.</div></div>
         <div className="levels" role="radiogroup" aria-label="Risk level">
-          {LEVELS.map(([k, l]) => (
-            <label key={k} className={k}><input type="radio" name="level" value={k} defaultChecked={k === current} required /><b>{k}</b><span>{l}</span></label>
+          {[...LEVELS].reverse().map(k => (
+            <label key={k} className={lvClass(k)}><input type="radio" name="level" value={k} defaultChecked={k === current} required /><b>{k}</b><span>{LEVEL_NOTE[levelOf(k)]}</span></label>
           ))}
           {overridden && <label className="computed"><input type="radio" name="level" value="computed" /><b>Computed</b><span>Back to {computed}</span></label>}
         </div>

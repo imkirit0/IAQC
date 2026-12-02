@@ -15,7 +15,7 @@ type Seed = {
 };
 const S: Seed = JSON.parse(readFileSync("supabase/seed-data.json", "utf8"));
 const WEIGHTS = { Critical: 10, High: 6, Medium: 3, Low: 1 };
-const SETTINGS = { thresholds: { green: 85, yellow: 70 }, factors: { C: 100, P: 50, N: 0 }, priority_weights: WEIGHTS, visit_cycle_days: 60, checklist_version: 1 };
+const SETTINGS = { thresholds: [50, 60, 70, 80, 90], factors: { C: 100, P: 50, N: 0 }, priority_weights: WEIGHTS, visit_cycle_days: 60, checklist_version: 1 };
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SECRET_KEY;
 if (!url || !key) throw new Error("Set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SECRET_KEY in .env.local first.");

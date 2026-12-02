@@ -11,7 +11,8 @@
   --red:#a62a1b; --red-soft:#f6e0db; --red-mark:#c2311f;
   --crit:#d4100b; --crit-soft:#fbe5e3; --crit-rule:#e7b8af;
   --grey:#59605c; --grey-soft:#e3e7df; --grey-mark:#9aa19c;
-  --band-g:#e3efe5; --band-y:#f5edd6; --band-r:#f6e3de;
+  /* six risk levels, worst (lv0 dark red) to best (lv5 light green) */
+  --lv0:#8f1d14; --lv1:#d8402f; --lv2:#d9a400; --lv3:#f0d264; --lv4:#2f7d46; --lv5:#8fd0a2;
   --shadow:0 1px 0 rgba(18,20,22,.04),0 10px 24px -18px rgba(18,20,22,.35);
   --shadow-lg:0 2px 4px rgba(18,20,22,.06),0 28px 60px -24px rgba(18,20,22,.45);
   --scrim:rgba(18,20,22,.45);
@@ -33,7 +34,7 @@
   --red:#f5958a; --red-soft:#2e1a17; --red-mark:#f0705e;
   --crit:#f0705e; --crit-soft:#241614; --crit-rule:#5a2a24;
   --grey:#97a09a; --grey-soft:#1f2623; --grey-mark:#5f6863;
-  --band-g:#13221a; --band-y:#231f12; --band-r:#261613;
+  --lv0:#b3261a; --lv1:#f0705e; --lv2:#d6a531; --lv3:#f2dc86; --lv4:#4fb06e; --lv5:#a8e0b8;
   --shadow:0 1px 0 rgba(0,0,0,.3),0 12px 28px -18px rgba(0,0,0,.8);
   --shadow-lg:0 2px 6px rgba(0,0,0,.4),0 30px 70px -20px rgba(0,0,0,.85);
   --scrim:rgba(4,6,5,.66);
@@ -77,6 +78,7 @@ input[type=checkbox],input[type=radio]{accent-color:var(--accent)}
 :root[data-theme="dark"] input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.8)}
 textarea{min-height:68px;resize:vertical;line-height:1.5}
 label.f{display:block;margin-bottom:14px} label.f>span{display:block;font-size:12px;font-weight:600;color:var(--ink-2);margin-bottom:5px}
+fieldset.pick{border:0;padding:0;margin:0 0 14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px 14px} fieldset.pick legend{font-size:12px;font-weight:600;color:var(--ink-2);margin-bottom:8px;padding:0} fieldset.pick .check{margin:0}
 .check{display:flex;align-items:center;gap:9px;margin-bottom:10px;cursor:pointer} .check input{width:auto;margin:0}
 .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap} .grow{flex:1;min-width:0} .spacer{flex:1}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
@@ -168,6 +170,9 @@ td a b{color:var(--ink);font-weight:600} td a:hover b{color:var(--accent)}
 .b-yellow{color:var(--amber)} .b-yellow::before{background:var(--amber-mark)}
 .b-red{color:var(--red)} .b-red::before{background:var(--red-mark)}
 .b-grey::before{background:transparent;border:1.5px solid var(--grey-mark)}
+.lv0{--lv:var(--lv0)} .lv1{--lv:var(--lv1)} .lv2{--lv:var(--lv2)} .lv3{--lv:var(--lv3)} .lv4{--lv:var(--lv4)} .lv5{--lv:var(--lv5)}
+.badge[class*="lv"]{color:var(--ink)} .badge[class*="lv"]::before{background:var(--lv)}
+.kpi[class*="lv"] .l::before{content:"";width:8px;height:8px;flex:none;background:var(--lv)}
 .chip{display:inline-block;padding:1px 6px;border-radius:2px;font-size:11px;font-weight:600;letter-spacing:.02em;background:var(--grey-soft);color:var(--ink-2);white-space:nowrap}
 .chip.Critical{background:var(--red-soft);color:var(--red)} .chip.High{background:var(--amber-soft);color:var(--amber)} .chip.Medium{background:var(--accent-soft);color:var(--accent)} .chip.Low{background:var(--grey-soft);color:var(--grey)}
 .chip.crit{background:transparent;color:var(--crit);box-shadow:inset 0 0 0 1px var(--crit-rule)} .chip.mand{background:transparent;color:var(--ink-2);box-shadow:inset 0 0 0 1px var(--rule-2)}
@@ -208,7 +213,7 @@ td a b{color:var(--ink);font-weight:600} td a:hover b{color:var(--accent)}
 .line:last-child{border-bottom:0} .line:hover{text-decoration:none} .line:hover b{color:var(--accent)}
 .seg-note{font-size:12px;color:var(--ink-3)}
 /* chart */
-.chart .band-g{fill:var(--band-g)} .chart .band-y{fill:var(--band-y)} .chart .band-r{fill:var(--band-r)}
+.chart rect[class*="lv"]{fill:color-mix(in srgb,var(--lv) 16%,var(--sheet))}
 .chart .grid{stroke:var(--rule)} .chart .tick{fill:var(--ink-3);font:10px var(--sans)}
 .chart .ln{stroke:var(--ink);fill:none;stroke-width:1.75}
 .chart .pt{fill:var(--sheet);stroke-width:2.5} .chart .lbl{fill:var(--ink);font:600 11px var(--sans)}
@@ -491,6 +496,7 @@ td a b{white-space:nowrap}
 .levels .Green:has(input:checked){border-color:var(--green-mark);background:var(--green-soft)}
 .levels .Yellow:has(input:checked){border-color:var(--amber-mark);background:var(--amber-soft)}
 .levels .Red:has(input:checked){border-color:var(--red-mark);background:var(--red-soft)}
+.levels [class*="lv"]:has(input:checked){border-color:var(--lv);background:color-mix(in srgb,var(--lv) 14%,var(--sheet))}
 .levels .computed:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
 .levels .Green b{color:var(--green)} .levels .Yellow b{color:var(--amber)} .levels .Red b{color:var(--red)}
 
@@ -512,7 +518,7 @@ td a b{white-space:nowrap}
 .sheet td{font-size:13px;max-width:320px;white-space:pre-wrap;overflow-wrap:anywhere;vertical-align:top}
 /* A centre's IAQA status on its card: colour only; hollow until a report has been evaluated. */
 .status-dot{width:14px;height:14px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 1.5px var(--ink-3)}
-.status-dot.Green{background:var(--green-mark);box-shadow:none} .status-dot.Yellow{background:var(--amber-mark);box-shadow:none} .status-dot.Red{background:var(--red-mark);box-shadow:none}
+.status-dot[class*="lv"]{background:var(--lv);box-shadow:none}
 /* Student feedback: the public form and the Coordinator's builder. */
 .fb-page{min-height:100dvh;padding:28px 16px 64px}
 .fb-wrap{max-width:720px;margin:0 auto}
@@ -545,21 +551,21 @@ td a b{white-space:nowrap}
 .fb-bars{list-style:none;margin:10px 0 0;padding:0}
 .fb-bars li{display:grid;grid-template-columns:minmax(0,1fr) 110px 60px;gap:12px;align-items:center;padding:4px 0;font-size:13.5px}
 .fb-bars .bar{margin:0} .fb-bars .bar>i{background:var(--accent)} .fb-bars span:last-child{text-align:right;font-variant-numeric:tabular-nums}
-/* tables become stacked cards; each cell's data-l (its column header) prints as a label */
-@media screen and (max-width:1100px){
-  .tw table,.tw tbody{display:block} .tw thead{display:none}
-  .tw tbody tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));grid-auto-flow:dense;gap:12px 16px;padding:14px 16px;border-bottom:1px solid var(--rule)}
-  .tw tbody tr:last-child{border-bottom:0}
-  .tw td{display:block;padding:0;border:0;text-align:left!important;min-width:0!important;white-space:normal;background:none!important;box-shadow:none!important}
-  .tw td::before{content:attr(data-l);display:block;font:600 10.5px/1.2 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-bottom:4px}
-  .tw td[data-l=""]::before,.tw td:not([data-l])::before{display:none}
-  .tw td[colspan],.tw td[data-l=""],.tw td[data-l="Criterion"],.tw td[data-l="Reason"],.tw td[data-l="Detail"],.tw td[data-l="Area Coordinator's remarks"]{grid-column:1/-1}
-  .tw td .btn{width:100%} .tw td .btn+.btn{margin-top:8px}
-  .tw td.nowrap.right:has(.btn){display:flex;flex-wrap:wrap;gap:8px} .tw td.nowrap.right:has(.btn) .btn{flex:1 1 auto;width:auto;margin:0}
-  .tw tr.alert-row{background:var(--crit-soft)} .tw tr.group{background:var(--sunk);padding:8px 16px} .tw tr.total{border-top:1px solid var(--rule-2)}
-  .tw td.empty{padding:28px 0}
-  .score-cell{justify-content:flex-start}
-  td a b{white-space:normal}
+/* a table too wide for its box becomes stacked cards (Providers adds .stack when it overflows); each cell's data-l (its column header) prints as a label */
+@media screen{
+  .tw.stack table,.tw.stack tbody{display:block} .tw.stack thead{display:none}
+  .tw.stack tbody tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));grid-auto-flow:dense;gap:12px 16px;padding:14px 16px;border-bottom:1px solid var(--rule)}
+  .tw.stack tbody tr:last-child{border-bottom:0}
+  .tw.stack td{display:block;padding:0;border:0;text-align:left!important;min-width:0!important;white-space:normal;background:none!important;box-shadow:none!important}
+  .tw.stack td::before{content:attr(data-l);display:block;font:600 10.5px/1.2 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-bottom:4px}
+  .tw.stack td[data-l=""]::before,.tw.stack td:not([data-l])::before{display:none}
+  .tw.stack td[colspan],.tw.stack td[data-l=""],.tw.stack td[data-l="Criterion"],.tw.stack td[data-l="Reason"],.tw.stack td[data-l="Detail"],.tw.stack td[data-l="Area Coordinator's remarks"]{grid-column:1/-1}
+  .tw.stack td .btn{width:100%} .tw.stack td .btn+.btn{margin-top:8px}
+  .tw.stack td.nowrap.right:has(.btn){display:flex;flex-wrap:wrap;gap:8px} .tw.stack td.nowrap.right:has(.btn) .btn{flex:1 1 auto;width:auto;margin:0}
+  .tw.stack tr.alert-row{background:var(--crit-soft)} .tw.stack tr.group{background:var(--sunk);padding:8px 16px} .tw.stack tr.total{border-top:1px solid var(--rule-2)}
+  .tw.stack td.empty{padding:28px 0}
+  .tw.stack .score-cell{justify-content:flex-start}
+  .tw.stack td a b{white-space:normal}
 }
 
 /* support requests */

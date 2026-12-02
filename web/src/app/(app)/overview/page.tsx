@@ -3,7 +3,8 @@ import Loading from "../loading";
 import Link from "next/link";
 import { requireRole } from "@/lib/auth";
 import { getRanking, type RankRow } from "@/lib/data";
-import { categoryOf, fmtDate, pct } from "@/lib/format";
+import { fmtDate, isRed, pct } from "@/lib/format";
+import { category as categoryOf, LEVELS } from "@/lib/scoring";
 import { Icon } from "@/components/Icon";
 import { PrintButton } from "@/components/PrintButton";
 import { AlertTag, Badge, CountUp, Distribution, Ledger, PageHead, Reveal, ScoreBar } from "@/components/ui";
@@ -26,22 +27,22 @@ async function Overview() {
   const scored = cs.filter(c => c.score != null);
   const avg = scored.length ? scored.reduce((a, c) => a + c.score!, 0) / scored.length : null;
   const count = (f: (c: RankRow) => boolean) => cs.filter(f).length;
-  const attention = cs.filter(c => c.alerts.length || c.category === "Red" || (c.trend ?? 0) < 0 || c.category === "Not Assessed");
+  const attention = cs.filter(c => c.alerts.length || isRed(c.category) || (c.trend ?? 0) < 0 || c.category === "Not Assessed");
   const flagged = attention.filter(c => c.category !== "Not Assessed"), unassessed = attention.length - flagged.length;
-  const cats: [string, number][] = ["Green", "Yellow", "Red", "Not Assessed"].map(k => [k, count(c => c.category === k)]);
+  const cats: [string, number][] = [...LEVELS].reverse().concat("Not Assessed" as never).map(k => [k, count(c => c.category === k)]);
 
   // Section-wise: average of each section's score across centres' latest assessments.
   const secMap = new Map<string, { sum: number; n: number; red: number; viol: number }>();
   scored.forEach(c => c.sections.forEach(s => {
     const m = secMap.get(s.name) ?? { sum: 0, n: 0, red: 0, viol: 0 };
-    if (s.score != null) { m.sum += s.score; m.n++; if (s.category === "Red") m.red++; }
+    if (s.score != null) { m.sum += s.score; m.n++; if (isRed(s.category)) m.red++; }
     m.viol += s.violations; secMap.set(s.name, m);
   }));
   const secs = [...secMap].map(([name, m]) => ({ name, avg: m.n ? m.sum / m.n : null, red: m.red, viol: m.viol })).sort((a, b) => (a.avg ?? 0) - (b.avg ?? 0));
   const districts = new Map<string, { n: number; s: number; k: number; red: number; alerts: number }>();
   cs.forEach(c => {
     const d = districts.get(c.district) ?? { n: 0, s: 0, k: 0, red: 0, alerts: 0 };
-    d.n++; if (c.score != null) { d.s += c.score; d.k++; } if (c.category === "Red") d.red++; if (c.alerts.length) d.alerts++;
+    d.n++; if (c.score != null) { d.s += c.score; d.k++; } if (isRed(c.category)) d.red++; if (c.alerts.length) d.alerts++;
     districts.set(c.district, d);
   });
   const ranked = [...scored].sort((a, b) => a.score! - b.score!);
@@ -57,7 +58,7 @@ async function Overview() {
           </p> : <p className="statement">
             Across the {scored.length} assessed centres, average compliance stands at <strong>{avg == null ? "—" : avg.toFixed(1) + "%"}</strong>, within the {categoryOf(avg, th)} band.{" "}
             <strong>{attention.length} centre{attention.length === 1 ? "" : "s"}</strong> require management attention: {count(c => c.alerts.length > 0)} with reported critical alerts,{" "}
-            {count(c => c.category === "Red")} rated Red, {count(c => (c.trend ?? 0) < 0)} with rising risk and {count(c => c.category === "Not Assessed")} not yet assessed.
+            {count(c => isRed(c.category))} rated Red or Dark Red, {count(c => (c.trend ?? 0) < 0)} with rising risk and {count(c => c.category === "Not Assessed")} not yet assessed.
           </p>}</div>
           <div>
             <div className="small faint">Average compliance</div>
@@ -84,7 +85,7 @@ async function Overview() {
               <td data-l="ASO">{c.district}</td><td data-l="Compliance" className="right"><span className="num" style={{ fontSize: 16 }}>{pct(c.score)}</span></td><td data-l="Indicator"><Badge c={c.category} /></td>
               <td data-l="Reason" className="small">
                 {c.alerts.length > 0 && <div><AlertTag n={c.alerts.length} /> {c.alerts.map(a => a.text).join("; ")}</div>}
-                {c.category === "Red" && <div>{c.override ? `Risk level set to Red by IAQA: ${c.override.note}` : `Compliance below ${th.yellow}%`}</div>}
+                {isRed(c.category) && <div>{c.override ? `Risk level set to ${c.category} by IAQA: ${c.override.note}` : `Centre score below ${th[1]}%`}</div>}
                 {(c.trend ?? 0) < 0 && <div>Compliance fell {Math.abs(c.trend!).toFixed(1)} pts since the previous visit</div>}
               </td>
               <td data-l="" className="right"><Link className="btn sm" href={`/scorecard/${c.id}`}>Scorecard</Link></td>

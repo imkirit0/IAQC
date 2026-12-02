@@ -3,14 +3,14 @@
 import { animate, motion, useInView, useMotionValue, useTransform } from "motion/react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Icon } from "./Icon";
-import { CAT_CLASS, CAT_LABEL, catColor, fmtDT, pct } from "@/lib/format";
+import { catColor, catLabel, fmtDT, lvClass, pct } from "@/lib/format";
 import { fmtDistance } from "@/lib/support";
 import type { VisitLocation } from "@/lib/data";
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 
 export const Badge = ({ c, bare }: { c: string; bare?: boolean }) =>
-  <span className={`badge ${CAT_CLASS[c] ?? "b-grey"}`} title={bare ? c : undefined}>{bare ? null : CAT_LABEL[c] ?? c}</span>;
+  <span className={`badge ${lvClass(c) || "b-grey"}`} title={bare ? c : undefined}>{bare ? null : catLabel(c)}</span>;
 
 export const AlertTag = ({ n }: { n: number }) => n ? (
   <span className="alert" title="Reported critical violation, pending verification"><Icon name="alert" />{n > 1 ? `${n} ` : ""}Critical</span>
@@ -56,7 +56,7 @@ export function CountUp({ to, decimals = 0, suffix = "" }: { to: number; decimal
   return <motion.span ref={ref}>{text}</motion.span>;
 }
 
-export type LedgerCell = { label: string; value: number; tone?: "g" | "y" | "r" | "c"; note?: string };
+export type LedgerCell = { label: string; value: number; tone?: "g" | "y" | "r" | "c" | `lv${number}`; note?: string };
 export function Ledger({ cells }: { cells: LedgerCell[] }) {
   return (
     <motion.div className="kpis" initial="hidden" animate="show" variants={{ show: { transition: { staggerChildren: 0.05 } } }}>
@@ -85,7 +85,7 @@ export function Distribution({ cats, total }: { cats: [string, number][]; total:
         ))}
       </div>
       <ul className="dist-list">{cats.map(([k, n]) => (
-        <li key={k} style={{ ["--c" as string]: catColor(k) }}><span>{CAT_LABEL[k] ?? k}</span><b>{n}</b><span className="faint">{total ? Math.round((n / total) * 100) : 0}%</span></li>
+        <li key={k} style={{ ["--c" as string]: catColor(k) }}><span>{catLabel(k)}</span><b>{n}</b><span className="faint">{total ? Math.round((n / total) * 100) : 0}%</span></li>
       ))}</ul>
     </>
   );

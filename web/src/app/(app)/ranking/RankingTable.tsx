@@ -5,13 +5,14 @@ import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState } from "react";
 import type { RankRow } from "@/lib/data";
 import { fmtDate, pct } from "@/lib/format";
+import { LEVELS } from "@/lib/scoring";
 import { Icon } from "@/components/Icon";
 import { AlertTag, Badge, ScoreBar, TrendCell } from "@/components/ui";
 
 type Key = "rank" | "name" | "district" | "score" | "category" | "trend" | "last_visit" | "ac_name";
 const COLS: [Key | null, string][] = [["rank", "Rank"], ["name", "Centre"], ["district", "ASO"], ["score", "Compliance"], ["category", "Risk indicator"],
   ["trend", "Trend"], ["last_visit", "Last assessed"], ["ac_name", "Area Coordinator"], [null, ""]];
-const CATS = ["Red", "Yellow", "Green", "Not Assessed", "Critical alert", "Rising risk", "Visit overdue"];
+const CATS = [...LEVELS, "Not Assessed", "Critical alert", "Rising risk", "Visit overdue"];
 
 export function RankingTable({ centres, from, to, defaultDir }: { centres: RankRow[]; from: string; to: string; defaultDir: 1 | -1 }) {
   const router = useRouter();

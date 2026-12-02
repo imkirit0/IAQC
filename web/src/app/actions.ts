@@ -2,14 +2,14 @@
 import { refresh } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { audit, canRequest, Forbidden, guard, HOME, isPro, usernameToEmail, type Me } from "@/lib/auth";
+import { audit, canRequest, districtList, Forbidden, guard, hasDistrict, HOME, isPro, usernameToEmail, type Me } from "@/lib/auth";
 import { authClient, db } from "@/lib/supabase";
 import { acDistricts, actorsOn, getActiveVisit, getAsos, getFeedbackForm, getRefSheet, getSettings, hashIp, makeSnapshot, refScope, sameRegion, ticketAge, VISITS_BUCKET, type DirChange, type SupportRow } from "@/lib/data";
 import { isJpeg, istDay, SELFIE_MAX_BYTES, VISIT_MAX_ACCURACY_M } from "@/lib/attendance";
 import { parseSheet, sheetFile } from "@/lib/sheet";
 import { cleanForm, FB_MAX_TOTAL_MB, fbContentType, fbExt, fbSearchText, fileContentMatches, formErrors, validateAnswers, type FbFile } from "@/lib/feedback";
 import { ACTIONS, CATEGORIES, can, CHECK_OUTCOMES, cleanSpecs, DIRECTORY, isRefSheet, nextStatus, refFileError, SR_PRIORITIES, srRef, type ActionName, type DirKind, type Spec } from "@/lib/support";
-import { PRIORITIES, STATUSES, validateResponses, type Priority, type Responses } from "@/lib/scoring";
+import { LEVELS, levelOf, PRIORITIES, STATUSES, validateResponses, type Priority, type Responses } from "@/lib/scoring";
 
 export type Result = { ok?: true; error?: string; data?: Record<string, unknown> };
 
@@ -80,16 +80,16 @@ export async function changePassword(current: string, next: string) {
 
 // ---------- settings & checklist ----------
 
-export async function saveSettings(input: { green: number; yellow: number; P: number; N: number; weights: Record<Priority, number>; cycle: number }) {
+export async function saveSettings(input: { cuts: number[]; P: number; N: number; weights: Record<Priority, number>; cycle: number }) {
   return run(async () => {
     const me = await guard("iaqc");
-    const { green, yellow, P, N, weights, cycle } = input;
-    check([green, yellow, P, N, cycle, ...PRIORITIES.map(p => weights[p])].every(Number.isFinite), "All values must be numbers.");
-    check(0 < yellow && yellow < green && green <= 100, "Thresholds must satisfy 0 < Yellow < Green ≤ 100.");
+    const { P, N, weights, cycle } = input, thresholds = Array.isArray(input.cuts) ? input.cuts.map(Number) : [];
+    check([...thresholds, P, N, cycle, ...PRIORITIES.map(p => weights[p])].every(Number.isFinite), "All values must be numbers.");
+    check(thresholds.length === LEVELS.length - 1 && thresholds.every((c, i) => c > (thresholds[i - 1] ?? 0) && c <= 100), "Cut-offs must rise from one level to the next, above 0 and at most 100.");
     check(0 <= N && N <= P && P <= 100, "Response scoring must satisfy 0 ≤ Non-Compliant ≤ Partial ≤ 100.");
     check(PRIORITIES.every(p => weights[p] > 0) && cycle >= 1, "Weights and the visit cycle must be positive.");
     const old = await getSettings();
-    const thresholds = { green, yellow }, factors = { C: 100, P, N };
+    const factors = { C: 100, P, N };
     await ok(db().from("settings").upsert([
       { key: "thresholds", value: thresholds }, { key: "factors", value: factors },
       { key: "priority_weights", value: weights }, { key: "visit_cycle_days", value: Math.round(cycle) },
@@ -190,12 +190,17 @@ async function validDistrict(d: string) {
   check(aso, "Choose an ASO from the list.");
   return aso;
 }
+/** A Department In-Charge's districts: one or more, sent as "A, B". */
+async function validDistricts(list: string) {
+  return (await Promise.all(districtList(clean(list, 1000)).map(validDistrict))).join(", ");
+}
 
 export async function addAso(name: string) {
   return run(async () => {
     const me = await guard("iaqc");
     const aso = clean(name, 80);
     check(aso, "Enter the ASO name.");
+    check(!aso.includes(","), "An ASO name cannot contain a comma.");
     check(!(await getAsos()).some(a => a.toLowerCase() === aso.toLowerCase()), "That ASO already exists.");
     await ok(db().from("settings").upsert({ key: "asos", value: [...(await getSettings()).asos, aso] }));
     await audit(me, "ASO_CREATED", aso);
@@ -230,8 +235,8 @@ export async function createUser(input: { username: string; name: string; area: 
     check(input.password.length >= 8, "Temporary password must be at least 8 characters.");
     const { data: dup } = await db().from("profiles").select("id").eq("username", username).maybeSingle();
     check(!dup, "That username is already taken.");
-    const district = input.district ? await validDistrict(clean(input.district, 80)) : null;
     const department = input.department ? await validDepartment(input.department) : null;
+    const district = input.district ? (department ? await validDistricts(input.district) : await validDistrict(clean(input.district, 80))) : null;
     const reach = district && !department ? await contact(input) : null;
     check(!reach || (reach.phone && reach.email), "Enter the ASO's mobile number and email.");
     const created = await ok(db().auth.admin.createUser({ email: usernameToEmail(username), password: input.password, email_confirm: true, ...(district && { app_metadata: { district } }) }));
@@ -252,7 +257,7 @@ export async function updateUser(id: string, input: { name: string; area: string
     check(clean(input.name), "Full name is required.");
     if (u?.role === "dept") {
       const department = input.department ? await validDepartment(input.department) : u.department;
-      const district = input.district ? await validDistrict(clean(input.district, 80)) : null; // blank = all districts
+      const district = input.district ? await validDistricts(input.district) : null; // blank = all districts
       await ok(db().auth.admin.updateUserById(id, { app_metadata: { district } }));
       await ok(db().from("profiles").update({ name: clean(input.name, 100), area: district ? `${department}, ${district}` : department, department, active: input.active }).eq("id", id));
       return void await audit(me, "USER_UPDATED", `${u.username} department=${department} district=${district ?? "all"} active=${input.active}`);
@@ -314,7 +319,7 @@ export async function deleteCentre(id: number) {
 export async function setRiskLevel(assessmentId: number, input: { category: string | null; note: string }) {
   return run(async () => {
     const me = await guard("iaqc");
-    check(input.category == null || ["Green", "Yellow", "Red"].includes(input.category), "Choose Green, Yellow or Red.");
+    check(input.category == null || levelOf(input.category) >= 0, "Choose one of the six risk levels.");
     check(clean(input.note), "Give the reason for this decision.");
     const { data: a } = await db().from("assessments").select("id").eq("id", assessmentId).maybeSingle();
     check(a, "Report not found.");
@@ -453,7 +458,7 @@ export async function createSupportRequest(input: { centre_id: number; assessmen
     const me = await guard("ac", "cmd");
     check(canRequest(me), "Only Area Coordinators and ASO Directors can raise support requests.");
     const { data: c } = await db().from("centres").select("id, code, ac_id, district, active").eq("id", input.centre_id).maybeSingle();
-    check(c?.active && (me.role === "ac" ? c.ac_id === me.id : c.district.toLowerCase() === me.district!.toLowerCase()), "Choose one of your centres.");
+    check(c?.active && (me.role === "ac" ? c.ac_id === me.id : !!me.district && hasDistrict(me.district, c.district)), "Choose one of your centres.");
     let assessment_id: number | null = null;
     if (input.assessment_id) {
       const { data: a } = await db().from("assessments").select("id, centre_id, ac_id").eq("id", input.assessment_id).maybeSingle();
@@ -511,7 +516,7 @@ export async function supportAction(id: number, action: ActionName, input: Suppo
           const { data: u } = await db().from("profiles").select("id, role, department, active").eq("id", input.assignee_id).maybeSingle();
           check(u?.role === "dept" && u.active && u.department === department, "Choose an active in-charge of that department.");
           const ud = await asoDistrict(u.id); // in-charges only work within their own district
-          check(!ud || ud.toLowerCase() === district.toLowerCase(), "That in-charge belongs to another district.");
+          check(hasDistrict(ud, district), "That in-charge belongs to another district.");
           assignee = u.id;
         }
         // A new assignment starts the department's response and delivery afresh.
@@ -560,7 +565,7 @@ export async function supportAction(id: number, action: ActionName, input: Suppo
 /** IAQA edits the live list directly. An Area Coordinator's addition or edit waits as Pending until IAQA verifies it.
  *  PROs cannot use the Directory at all; other roles only read it. */
 export async function saveDirEntry(id: number | null, input: { kind: DirKind; name: string; phone: string; email: string; district: string; notes: string;
-  qualification?: string; division?: string; gctid?: string; centre_ids?: number[] }) {
+  qualification?: string; division?: string; gctid?: string; centre_ids?: number[]; active?: boolean }) {
   return run(async () => {
     const me = await guard("iaqc", "ac");
     check(Object.hasOwn(DIRECTORY, input.kind) && input.kind !== "pro", "Choose a list."); // the PRO list is retired (rows kept, hidden)
@@ -586,7 +591,7 @@ export async function saveDirEntry(id: number | null, input: { kind: DirKind; na
     } else district = d ? await validDistrict(d) : null;
     const trainer = input.kind === "trainer";
     const row = { kind: input.kind, name: clean(input.name, 100), phone: clean(input.phone, 40), email: clean(input.email, 120), notes: clean(input.notes, 1000), district,
-      qualification: trainer ? clean(input.qualification, 200) : "", division: trainer ? clean(input.division, 100) : "", gctid: trainer ? clean(input.gctid, 40) : "", centre_ids };
+      qualification: trainer ? clean(input.qualification, 200) : "", division: trainer ? clean(input.division, 100) : "", gctid: trainer ? clean(input.gctid, 40) : "", centre_ids, active: input.active !== false };
     check(row.name, "Name is required.");
     check(row.phone || row.email, "Enter a phone number or an email address.");
     check(!row.email || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(row.email), "Email address is invalid.");
@@ -614,7 +619,7 @@ export async function reviewDirChange(id: number, verify: boolean, remark: strin
     const what = `#${id} ${DIRECTORY[c.kind].label}: ${c.name}`;
     if (!verify) return void await audit(me, "DIRECTORY_REJECTED", `${what} — ${note}`);
     const live = { kind: c.kind, name: c.name, phone: c.phone, email: c.email, district: c.district, notes: c.notes,
-      qualification: c.qualification, division: c.division, gctid: c.gctid, centre_ids: c.centre_ids, updated_at: new Date().toISOString() };
+      qualification: c.qualification, division: c.division, gctid: c.gctid, centre_ids: c.centre_ids, active: c.active !== false, updated_at: new Date().toISOString() };
     if (c.entry_id) await ok(db().from("directory").update(live).eq("id", c.entry_id));
     else await ok(db().from("directory").insert(live));
     await audit(me, "DIRECTORY_VERIFIED", what);

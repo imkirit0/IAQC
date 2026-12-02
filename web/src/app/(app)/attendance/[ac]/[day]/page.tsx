@@ -75,3 +75,4 @@ async function Details({ params }: Props) {
 export default function PageWithSuspense(props: Props) {
   return <Suspense fallback={<Loading />}><Details {...props} /></Suspense>;
 }
+

@@ -2,16 +2,16 @@ import "server-only";
 import { connection } from "next/server";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { db } from "./supabase";
-import { inScope, isPro, seesLocation, type Me } from "./auth";
+import { districtList, hasDistrict, inScope, isPro, seesLocation, type Me } from "./auth";
 import { asoKey, DEFAULT_DEPARTMENTS, distanceM, lateness, type Actor, type DirKind, type Spec } from "./support";
 import { cleanForm, type FbForm, type FbRow } from "./feedback";
 import { attendanceRows, attRange, istDay, type AttAc, type AttFilter, type AttVisit } from "./attendance";
-import { compute, type Category, type Factors, type Priority, type Responses, type Result, type Snapshot, type Thresholds, type Alert } from "./scoring";
+import { compute, cuts, DEFAULT_CUTS, levelOf, LEVELS, standing, type Category, type Level, type Factors, type Priority, type Responses, type Result, type Snapshot, type Thresholds, type Alert } from "./scoring";
 
 export type Settings = { thresholds: Thresholds; factors: Factors; priority_weights: Record<Priority, number>; visit_cycle_days: number; checklist_version: number;
   departments: string[]; asos: string[]; support_verification: boolean; gps_required: boolean; gps_flag_m: number };
 export const DEFAULT_SETTINGS: Settings = {
-  thresholds: { green: 85, yellow: 70 }, factors: { C: 100, P: 50, N: 0 },
+  thresholds: DEFAULT_CUTS, factors: { C: 100, P: 50, N: 0 },
   priority_weights: { Critical: 10, High: 6, Medium: 3, Low: 1 }, visit_cycle_days: 60, checklist_version: 1,
   departments: DEFAULT_DEPARTMENTS, asos: [], support_verification: true, gps_required: false, gps_flag_m: 500,
 };
@@ -28,7 +28,7 @@ export function visitLocation(a: Gps, c: { lat: number | null; lng: number | nul
   return { status: a.gps_status, lat: a.gps_lat, lng: a.gps_lng, accuracy: a.gps_accuracy, at: a.gps_at, reason: a.gps_reason, dist, flagged: dist != null && dist > flagM };
 }
 export type VisitLocation = NonNullable<ReturnType<typeof visitLocation>>;
-export type Override = { category: "Green" | "Yellow" | "Red"; note: string; at: string; by: string };
+export type Override = { category: Level; note: string; at: string; by: string };
 export type Summary = Omit<Result, "items" | "thresholds" | "factors"> & { id: number; centre_id: number; ac_id: string; ac_name: string; visit_date: string; submitted_at: string; checklist_version: number; computed_category: Category; override: Override | null };
 export type Review = { id: number; assessment_id: number; criterion_id: number | null; user_id: string; at: string; outcome: string; note: string; corrected_status: string | null; set_category: string | null; reviewer?: string };
 
@@ -42,7 +42,8 @@ function must<T>(r: { data: T | null; error: { message: string } | null }): T {
 
 export async function getSettings(): Promise<Settings> {
   const rows = must(await db().from("settings").select("key, value")) as { key: keyof Settings; value: never }[];
-  return { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r => [r.key, r.value])) };
+  const st: Settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map(r => [r.key, r.value])) };
+  return { ...st, thresholds: cuts(st.thresholds) }; // cut-offs saved under the old three-colour rules fall back to the defaults
 }
 
 /** Area Support Offices: those IAQA added (possibly with no centres yet) plus every district already used by a centre. */
@@ -108,20 +109,21 @@ export async function getCentres(opts: { acId?: string; district?: string | null
   const [cs, names, visits] = await Promise.all([q, profileNames(), db().from("assessments").select("centre_id, visit_date")]);
   const last = new Map<number, string>();
   (must(visits) as { centre_id: number; visit_date: string }[]).forEach(v => { if (v.visit_date > (last.get(v.centre_id) ?? "")) last.set(v.centre_id, v.visit_date); });
-  return (must(cs) as Centre[]).filter(c => !opts.district || c.district.toLowerCase() === opts.district.toLowerCase()).map(c => ({ ...c, ac_name: c.ac_id ? names.get(c.ac_id) ?? null : null, last_visit: last.get(c.id) ?? null }));
+  return (must(cs) as Centre[]).filter(c => hasDistrict(opts.district, c.district)).map(c => ({ ...c, ac_name: c.ac_id ? names.get(c.ac_id) ?? null : null, last_visit: last.get(c.id) ?? null }));
 }
 
-/** Each centre's current status: the category of its latest submitted report, IAQA's risk-level decision included. Centres with no report are absent. */
+/** Each centre's current status: the level of its standing across recent visits (see standing), IAQA's risk-level decision on the latest report included. Centres with no report are absent. */
 export async function getCentreStatuses(centreIds: number[]): Promise<Record<number, Category>> {
   if (!centreIds.length) return {};
-  const rows = must(await db().from("assessments").select("*").in("centre_id", centreIds).order("visit_date").order("id")) as AssessmentRow[];
-  const latest = [...new Map(rows.map(a => [a.centre_id, a])).values()], names = new Map<string, string>(); // later rows replace earlier ones; names are not shown here
-  const ovr = await overrides(latest.map(a => a.id), names);
-  return Object.fromEntries(latest.map(a => [a.centre_id, summarise(a, names, ovr).category]));
+  const [rows, st] = await Promise.all([db().from("assessments").select("*").in("centre_id", centreIds).order("visit_date").order("id"), getSettings()]);
+  const names = new Map<string, string>(), by = new Map<number, AssessmentRow[]>(); // names are not shown here
+  (must(rows) as AssessmentRow[]).forEach(a => by.set(a.centre_id, [...(by.get(a.centre_id) ?? []), a]));
+  const ovr = await overrides([...by.values()].map(v => v.at(-1)!.id), names);
+  return Object.fromEntries([...by].map(([id, v]) => [id, standing(v.map(a => summarise(a, names, ovr)), st.thresholds).category]));
 }
 
 export type RankRow = Centre & {
-  rank: number; assessment_id: number | null; score: number | null; risk: number | null; category: Category; override: Override | null; reported_by: string | null;
+  rank: number; assessment_id: number | null; score: number | null; risk: number | null; visits: number; category: Category; override: Override | null; reported_by: string | null;
   alerts: (Alert & { verification: string })[]; sections: Summary["sections"]; counts: Summary["counts"] | null;
   trend: number | null; due: boolean; days_since: number | null; history: { id: number; visit_date: string; score: number | null; category: Category }[];
 };
@@ -139,18 +141,18 @@ export async function getRanking(from?: string, to?: string, district?: string |
     const hs = all.filter(a => a.centre_id === c.id).map(a => summarise(a, names, ovr));
     const latest = hs.at(-1), prev = hs.at(-2);
     const history = hs.map(h => ({ id: h.id, visit_date: h.visit_date, score: h.score, category: h.category }));
-    if (!latest) return { ...c, assessment_id: null, score: null, risk: null, category: "Not Assessed", reported_by: null, alerts: [], sections: [], counts: null, trend: null, due: true, days_since: null, history, override: null };
+    if (!latest) return { ...c, assessment_id: null, score: null, risk: null, visits: 0, category: "Not Assessed", reported_by: null, alerts: [], sections: [], counts: null, trend: null, due: true, days_since: null, history, override: null };
     const alerts = latest.alerts.map(al => ({ ...al, verification: states.get(`${latest.id}:${al.criterion_id}`) ?? PENDING })).filter(al => !CLOSED.has(al.verification));
     const days_since = Math.floor((today - Date.parse(latest.visit_date)) / 864e5);
     return {
-      ...c, assessment_id: latest.id, score: latest.score, risk: latest.risk, category: latest.category, override: latest.override, reported_by: latest.ac_name,
+      ...c, assessment_id: latest.id, ...standing(hs, settings.thresholds), override: latest.override, reported_by: latest.ac_name, // score = standing across the visits in range
       alerts, sections: latest.sections, counts: latest.counts, history,
       trend: prev?.score != null && latest.score != null ? Math.round((latest.score - prev.score) * 100) / 100 : null,
       days_since, due: days_since > settings.visit_cycle_days,
     };
   });
-  const order: Record<string, number> = { Red: 0, Yellow: 1, Green: 2, Unscorable: 3, "Not Assessed": 4 };
-  rows.sort((a, b) => (a.alerts.length ? 0 : 1) - (b.alerts.length ? 0 : 1) || (order[a.category] ?? 5) - (order[b.category] ?? 5) || (a.score ?? 999) - (b.score ?? 999) || a.name.localeCompare(b.name));
+  const order = (c: Category) => (levelOf(c) >= 0 ? levelOf(c) : LEVELS.length + (c === "Not Assessed" ? 1 : 0)); // worst level first, unscored last
+  rows.sort((a, b) => (a.alerts.length ? 0 : 1) - (b.alerts.length ? 0 : 1) || order(a.category) - order(b.category) || (a.score ?? 999) - (b.score ?? 999) || a.name.localeCompare(b.name));
   return { centres: rows.map((r, i) => ({ ...r, rank: i + 1 })), settings };
 }
 
@@ -184,7 +186,7 @@ export async function getAssessment(id: number): Promise<AssessmentDetail | null
 export async function getScorecard(centreId: number) {
   const c = must(await db().from("centres").select("*").eq("id", centreId).maybeSingle()) as Centre | null;
   if (!c) return null;
-  const names = await profileNames();
+  const [names, { thresholds }] = await Promise.all([profileNames(), getSettings()]);
   const rows = must(await db().from("assessments").select("*").eq("centre_id", centreId).order("visit_date").order("id")) as AssessmentRow[];
   const [states, ovr] = await Promise.all([alertStates(rows.map(a => a.id)), overrides(rows.map(a => a.id), names)]);
   const history = rows.map(a => summarise(a, names, ovr));
@@ -200,7 +202,7 @@ export async function getScorecard(centreId: number) {
       if (prior && latest.responses[String(cr.id)]?.status === "N") recurring.push({ text: cr.text, section: s.name, first_reported: prior[0], times: prior.length + 1 });
     }));
   }
-  return { centre: { ...c, ac_name: c.ac_id ? names.get(c.ac_id) ?? null : null }, history, unresolved, recurring };
+  return { centre: { ...c, ac_name: c.ac_id ? names.get(c.ac_id) ?? null : null }, history, unresolved, recurring, overall: standing(history, thresholds), thresholds };
 }
 
 export async function getUsers() {
@@ -284,7 +286,7 @@ export async function getDeptUsers(district: string) {
     db().auth.admin.listUsers({ perPage: 1000 })]); // ponytail: single page of auth users, as in getUsers
   const d = new Map(au.data.users.map(u => [u.id, (u.app_metadata?.district as string) || null]));
   return (must(ps) as { id: string; name: string; department: string | null }[])
-    .map(u => ({ ...u, district: d.get(u.id) ?? null })).filter(u => !u.district || u.district.toLowerCase() === district.toLowerCase());
+    .map(u => ({ ...u, district: d.get(u.id) ?? null })).filter(u => hasDistrict(u.district, district));
 }
 
 /** Requests waiting on this user: the masthead count is the in-app notification. Monitoring (CMD) counts overdue ones. */
@@ -301,7 +303,7 @@ export async function supportInbox(me: Me) {
 
 /** qualification, division, gctid and centre_ids are used by trainers only. */
 export type DirEntry = { id: number; kind: DirKind; name: string; phone: string; email: string; district: string | null; notes: string; updated_at: string;
-  qualification: string; division: string; gctid: string; centre_ids: number[] };
+  qualification: string; division: string; gctid: string; centre_ids: number[]; active: boolean };
 export type Infra = { id: number; centre_id: number; name: string; specs: Spec[]; updated_at: string };
 /** mine = this user may attach trainers and infrastructure to the centre (IAQA: any; an Area Coordinator: their own). */
 export type CentreLite = { id: number; code: string; name: string; district: string; mine: boolean };
@@ -325,7 +327,7 @@ export async function getDirectory(me: Me) {
     db().from("infrastructure").select("*").order("name")]);
   const centres = must(cs) as { id: number; code: string; name: string; district: string; ac_id: string | null }[];
   const own = me.role === "ac" ? [...new Set(centres.filter(c => c.ac_id === me.id).map(c => c.district))].sort() : null;
-  const mine = own ? new Set(own.map(d => d.toLowerCase())) : me.district ? new Set([me.district.toLowerCase()]) : null;
+  const mine = own ? new Set(own.map(d => d.toLowerCase())) : me.district ? new Set(districtList(me.district).map(d => d.toLowerCase())) : null;
   const entries = (must(rs) as DirEntry[]).filter(e => !mine || !e.district || mine.has(e.district.toLowerCase()));
   const submissions = ch ? (must(ch) as DirChange[]).map(c => ({ ...c, by: names.get(c.submitted_by) ?? "—", reviewer: c.reviewed_by ? names.get(c.reviewed_by) ?? "—" : undefined })) : [];
   // Centres whose infrastructure this user sees: an AC's own, a district account's district, everything for IAQA and head office.
@@ -382,7 +384,7 @@ export type RefSheet = { columns: string[]; rows: { n: number; aso: string; cell
  *  a district account's its district. An Area Coordinator with no centres gets an empty list, so no rows. */
 export async function refScope(me: Me): Promise<string[] | null> {
   if (me.role === "ac") return acDistricts(me.id);
-  return me.district ? [me.district] : null;
+  return me.district ? districtList(me.district) : null;
 }
 
 /** One version's table, holding only the rows this user may read: the database query itself is limited to the user's ASOs. Null when the version has no table. */
@@ -509,8 +511,8 @@ export async function sameRegion() {
     db().auth.admin.listUsers({ perPage: 1000 })]); // ponytail: single page of auth users, as in getUsers
   const acs = new Map<string, Set<string>>();
   (must(cs) as { district: string; ac_id: string | null }[]).forEach(c => { if (c.ac_id) acs.set(c.ac_id, (acs.get(c.ac_id) ?? new Set()).add(c.district.toLowerCase())); });
-  const district = new Map(au.data.users.map(u => [u.id, ((u.app_metadata?.district as string) || "").toLowerCase()]));
-  return (acId: string, proId: string) => { const d = district.get(proId); return !d || !!acs.get(acId)?.has(d); };
+  const district = new Map(au.data.users.map(u => [u.id, districtList((u.app_metadata?.district as string) || "").map(d => d.toLowerCase())]));
+  return (acId: string, proId: string) => { const d = district.get(proId) ?? []; return !d.length || d.some(x => !!acs.get(acId)?.has(x)); };
 }
 
 /** Who this user may send to: PROs to Area Coordinators of their district and back. Empty for everyone else (read-only). */

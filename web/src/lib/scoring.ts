@@ -1,13 +1,20 @@
 // Scoring engine: pure functions, shared by server code and the self-check script.
 export type Status = "C" | "P" | "N" | "NA";
 export type Priority = "Critical" | "High" | "Medium" | "Low";
-export type Category = "Green" | "Yellow" | "Red" | "Unscorable" | "Incomplete" | "Not Assessed";
+/** Risk levels, worst to best. A score's level is the number of cut-offs it reaches. */
+export const LEVELS = ["Dark Red", "Red", "Yellow", "Light Yellow", "Green", "Light Green"] as const;
+export type Level = (typeof LEVELS)[number];
+export type Category = Level | "Unscorable" | "Incomplete" | "Not Assessed";
+export const DEFAULT_CUTS = [50, 60, 70, 80, 90];
+/** Index of a level in LEVELS, or -1 for Unscorable / Incomplete / Not Assessed. */
+export const levelOf = (c: string) => (LEVELS as readonly string[]).indexOf(c);
 
 export const STATUSES: Status[] = ["C", "P", "N", "NA"];
 export const PRIORITIES: Priority[] = ["Critical", "High", "Medium", "Low"];
 export const STATUS_LABEL: Record<Status, string> = { C: "Compliant", P: "Partially Compliant", N: "Non-Compliant", NA: "Not Applicable" };
 
-export type Thresholds = { green: number; yellow: number };
+/** Five ascending cut-off scores between the six levels. */
+export type Thresholds = number[];
 export type Factors = { C: number; P: number; N: number };
 export type SnapCriterion = { id: number; text: string; description: string; priority: Priority; weight: number; critical: boolean; mandatory: boolean };
 export type Snapshot = { version: number; rules: { factors: Factors; thresholds: Thresholds }; sections: { id: number; name: string; criteria: SnapCriterion[] }[] };
@@ -24,9 +31,28 @@ export type Result = {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-export function category(score: number | null, th: Thresholds): Category {
+/** The cut-offs to band with. Reports and settings saved under the old three-colour rules ({green, yellow}) use the defaults. */
+export const cuts = (th: unknown): Thresholds =>
+  Array.isArray(th) && th.length === LEVELS.length - 1 && th.every(n => typeof n === "number") ? th : DEFAULT_CUTS;
+
+export function category(score: number | null, th: unknown): Category {
   if (score == null) return "Unscorable";
-  return score >= th.green ? "Green" : score >= th.yellow ? "Yellow" : "Red";
+  return LEVELS[cuts(th).filter(c => score >= c).length];
+}
+
+export const STANDING_VISITS = 5;
+/**
+ * A centre's standing across its visits: the weighted mean of its last five scored visits, the latest counting most
+ * (weights 1, 2, … oldest to latest), so one good visit cannot erase a poor record. Unscored visits are left out, never counted as zero.
+ * IAQA's risk level set on the latest report still decides the band.
+ */
+export function standing(visits: { score: number | null; category: Category; override?: { category: Category } | null }[], th: unknown) {
+  const scores = visits.flatMap(v => v.score ?? []).slice(-STANDING_VISITS), latest = visits.at(-1);
+  const score = scores.length ? r2(scores.reduce((a, s, i) => a + s * (i + 1), 0) / ((scores.length * (scores.length + 1)) / 2)) : null;
+  return {
+    score, risk: score == null ? null : r2(100 - score), visits: scores.length,
+    category: latest?.override?.category ?? (score == null ? latest?.category ?? "Not Assessed" : category(score, th)),
+  };
 }
 
 export const needsRemark = (c: { critical: boolean; priority: Priority }, st?: string | null) =>
@@ -34,7 +60,7 @@ export const needsRemark = (c: { critical: boolean; priority: Priority }, st?: s
 
 /** Snapshot (checklist + rules at submission time) + responses -> full, traceable score. */
 export function compute(snap: Snapshot, responses: Responses): Result {
-  const { factors: f, thresholds: th } = snap.rules;
+  const f = snap.rules.factors, th = cuts(snap.rules.thresholds);
   const counts = { C: 0, P: 0, N: 0, NA: 0, unanswered: 0 };
   const sections: SectionScore[] = [], items: Item[] = [], alerts: Alert[] = [];
   let te = 0, tm = 0;
